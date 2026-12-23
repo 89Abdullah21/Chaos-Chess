@@ -14,7 +14,6 @@ import { useStore } from '../session/store';
 import { Board4 } from './Board4';
 import { FlagIcon, FlipIcon, HomeIcon } from './icons';
 import { Modal } from './Modal';
-import { PieceGlyph } from './PieceGlyph';
 
 const POINTS: Record<Kind4, number> = { P: 1, N: 3, B: 3, R: 5, Q: 9, K: 20 };
 
@@ -295,8 +294,4 @@ export function Game4({
       )}
     </div>
   );
-}
-
-export function PieceRow({ color }: { color: P4 }) {
-  return <PieceGlyph kind="K" color={color} className={`p4 p4-${color} mini`} />;
 }

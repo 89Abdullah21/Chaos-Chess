@@ -65,7 +65,7 @@ function Board4Impl({ board, bottom, selected, targets, marks, onSquare }: Board
         className={`piece4${selected === sq ? ' lifted' : ''}`}
         style={{ transform: `translate(${col * 100}%, ${row * 100}%)` }}
       >
-        <PieceGlyph kind={p.kind} color={p.color} className={`p4 p4-${p.color}`} />
+        <PieceGlyph kind={p.kind} color={p.color} four />
       </div>,
     );
   }

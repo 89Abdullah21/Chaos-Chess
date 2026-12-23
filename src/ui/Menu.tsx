@@ -53,7 +53,7 @@ export function Home({
         <button className="mode-card" onClick={() => onPick('4p')}>
           <div className="mode-art four">
             {(['r', 'b', 'y', 'g'] as const).map((c) => (
-              <PieceGlyph key={c} kind="K" color={c} className={`p4 p4-${c}`} />
+              <PieceGlyph key={c} kind="K" color={c} four />
             ))}
           </div>
           <div className="mode-title">4 Players</div>

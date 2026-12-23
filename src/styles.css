@@ -16,8 +16,13 @@
   --warn: #f3a93b;
   --success: #3fcf8e;
 
-  --sq-light: #ebe4d6;
-  --sq-dark: #ae977b;
+  /* Board */
+  --sq-light: #f0d9b5;
+  --sq-dark: #b58863;
+  --hl-last: rgba(205, 210, 60, 0.45);
+  --hl-select: rgba(20, 110, 70, 0.5);
+  --hl-dot: rgba(20, 85, 50, 0.45);
+  --hl-hover: rgba(20, 85, 50, 0.22);
 
   --radius: 14px;
   --board: min(calc(100vh - 48px), calc(100vw - 440px), 720px);
@@ -277,14 +282,10 @@ p {
   width: 100%;
   aspect-ratio: 1;
   container-type: size;
-  border-radius: 12px;
+  border-radius: 6px;
   overflow: hidden;
-  background:
-    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.015) 0 10px, transparent 10px 20px),
-    #0a0c10;
-  box-shadow:
-    0 24px 60px -20px rgba(0, 0, 0, 0.7),
-    0 0 0 1px var(--border);
+  background: #0b0d12;
+  box-shadow: 0 18px 50px -18px rgba(0, 0, 0, 0.75);
   user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
@@ -298,9 +299,8 @@ p {
 .sq {
   position: relative;
   transition:
-    opacity 0.7s ease,
-    transform 0.7s cubic-bezier(0.5, 0, 0.2, 1),
-    filter 0.7s;
+    opacity 0.6s ease,
+    transform 0.6s cubic-bezier(0.5, 0, 0.2, 1);
 }
 .sq.light {
   background: var(--sq-light);
@@ -313,57 +313,56 @@ p {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  transition: background 0.15s;
 }
 .sq.void {
   opacity: 0;
-  transform: scale(0.55);
-  filter: blur(2px);
+  transform: scale(0.6);
   pointer-events: none;
 }
 .sq.last::after {
-  background: rgba(240, 196, 80, 0.32);
+  background: var(--hl-last);
 }
 .sq.selected::after {
-  background: rgba(240, 196, 80, 0.55);
+  background: var(--hl-select);
 }
 .sq.check::after {
-  background: radial-gradient(circle, rgba(240, 70, 70, 0.85) 0%, rgba(240, 70, 70, 0.35) 45%, transparent 72%);
+  background: radial-gradient(circle, rgba(230, 40, 40, 0.9) 0%, rgba(230, 40, 40, 0.45) 40%, transparent 70%);
 }
 .sq.doomed::before {
   content: '';
   position: absolute;
   inset: 0;
-  background: rgba(225, 60, 60, 0.4);
+  background: rgba(214, 48, 48, 0.42);
   animation: doom 1.4s ease-in-out infinite alternate;
   pointer-events: none;
 }
 @keyframes doom {
   from {
-    opacity: 0.35;
+    opacity: 0.4;
   }
   to {
-    opacity: 0.9;
+    opacity: 0.95;
   }
 }
 .sq.eligible {
   cursor: pointer;
 }
 .sq.eligible::after {
-  box-shadow: inset 0 0 0 3px rgba(155, 140, 255, 0.75);
+  box-shadow: inset 0 0 0 3px rgba(124, 104, 255, 0.85);
 }
 .sq.eligible:hover::after {
-  background: rgba(155, 140, 255, 0.22);
+  background: rgba(124, 104, 255, 0.2);
 }
 .sq.picked::after {
-  background: rgba(155, 140, 255, 0.45);
-  box-shadow: inset 0 0 0 3px #b3a8ff;
+  background: rgba(124, 104, 255, 0.42);
+  box-shadow: inset 0 0 0 3px #7c68ff;
 }
 
 .coord {
   position: absolute;
-  font-size: 1.55cqw;
+  font-size: 1.6cqw;
   font-weight: 700;
+  line-height: 1;
   pointer-events: none;
   z-index: 1;
 }
@@ -374,12 +373,12 @@ p {
   color: var(--sq-light);
 }
 .coord-rank {
-  top: 4%;
-  left: 6%;
+  top: 5%;
+  left: 5%;
 }
 .coord-file {
-  bottom: 3%;
-  right: 7%;
+  bottom: 5%;
+  right: 6%;
 }
 
 .target {
@@ -387,39 +386,38 @@ p {
   inset: 0;
   margin: auto;
   pointer-events: none;
-  z-index: 2;
+  z-index: 4;
 }
 .target-move,
 .target-secret {
-  width: 28%;
-  height: 28%;
+  width: 30%;
+  height: 30%;
   border-radius: 50%;
-  background: rgba(25, 20, 15, 0.26);
+  background: var(--hl-dot);
 }
 .target-capture,
 .target-secret-capture {
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  box-shadow: inset 0 0 0 0.75cqw rgba(25, 20, 15, 0.3);
+  box-shadow: inset 0 0 0 0.8cqw var(--hl-dot);
 }
 .target-secret {
-  background: rgba(124, 104, 255, 0.85);
-  box-shadow: 0 0 0 0.4cqw rgba(124, 104, 255, 0.25);
+  background: rgba(110, 88, 255, 0.85);
 }
 .target-secret-capture {
-  box-shadow: inset 0 0 0 0.75cqw rgba(124, 104, 255, 0.85);
+  box-shadow: inset 0 0 0 0.8cqw rgba(110, 88, 255, 0.85);
 }
 .sq:has(.target) {
   cursor: pointer;
 }
 .sq:has(.target-move):hover::after,
 .sq:has(.target-capture):hover::after {
-  background: rgba(25, 20, 15, 0.12);
+  background: var(--hl-hover);
 }
 .sq:has(.target-secret):hover::after,
 .sq:has(.target-secret-capture):hover::after {
-  background: rgba(124, 104, 255, 0.25);
+  background: rgba(110, 88, 255, 0.25);
 }
 
 .layer {
@@ -436,47 +434,34 @@ p {
   display: grid;
   place-items: center;
   transition:
-    transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
     opacity 0.2s;
   will-change: transform;
   z-index: 3;
 }
 .piece.lifted .glyph {
-  transform: scale(1.08) translateY(-2%);
+  transform: scale(1.06);
 }
 .piece.dim {
-  opacity: 0.55;
+  opacity: 0.5;
 }
 
+/* Piece images (size = 1em) */
 .glyph {
   display: inline-block;
-  font-family: 'Segoe UI Symbol', 'Noto Sans Symbols 2', 'Apple Symbols', 'DejaVu Sans', sans-serif;
-  line-height: 1;
-  font-size: 9.6cqw;
-  transition: transform 0.15s;
-}
-.glyph-w {
-  color: #fdfcf8;
-  text-shadow:
-    1px 0 0 #2d271f,
-    -1px 0 0 #2d271f,
-    0 1px 0 #2d271f,
-    0 -1px 0 #2d271f,
-    1px 1px 0 #2d271f,
-    -1px -1px 0 #2d271f,
-    1px -1px 0 #2d271f,
-    -1px 1px 0 #2d271f,
-    0 3px 5px rgba(0, 0, 0, 0.35);
-}
-.glyph-b {
-  color: #1f1b17;
-  text-shadow:
-    0 0 1px rgba(255, 255, 255, 0.35),
-    0 3px 5px rgba(0, 0, 0, 0.35);
+  width: 1em;
+  height: 1em;
+  font-size: 11.6cqw;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
+  filter: drop-shadow(0 0.04em 0.03em rgba(0, 0, 0, 0.28));
+  transition: transform 0.12s;
 }
 .glyph.mini {
-  font-size: 19px;
-  margin-right: -3px;
+  font-size: 22px;
+  margin-right: -6px;
+  filter: none;
 }
 
 .badge {
@@ -809,15 +794,6 @@ p {
   flex-wrap: wrap;
   align-items: center;
 }
-.captures .glyph-w {
-  color: #e9e6df;
-  text-shadow: none;
-}
-.captures .glyph-b {
-  color: #6f7785;
-  text-shadow: none;
-}
-
 .log-card {
   flex: 1;
   min-height: 90px;
@@ -1604,31 +1580,6 @@ p {
 .dot4-g {
   background: #48b36b;
 }
-.glyph.p4 {
-  text-shadow:
-    1px 0 0 #1d1a16,
-    -1px 0 0 #1d1a16,
-    0 1px 0 #1d1a16,
-    0 -1px 0 #1d1a16,
-    1px 1px 0 #1d1a16,
-    -1px -1px 0 #1d1a16,
-    1px -1px 0 #1d1a16,
-    -1px 1px 0 #1d1a16,
-    0 2px 4px rgba(0, 0, 0, 0.35);
-}
-.glyph.p4-r {
-  color: #ec5b52;
-}
-.glyph.p4-b {
-  color: #4f94ec;
-}
-.glyph.p4-y {
-  color: #f1c445;
-}
-.glyph.p4-g {
-  color: #4fbd73;
-}
-
 /* ------------------------------------------------------------------ */
 /* Four-player board                                                   */
 /* ------------------------------------------------------------------ */
@@ -1663,10 +1614,10 @@ p {
   pointer-events: none;
 }
 .sq4.last::after {
-  background: rgba(240, 196, 80, 0.32);
+  background: var(--hl-last);
 }
 .sq4.selected::after {
-  background: rgba(240, 196, 80, 0.55);
+  background: var(--hl-select);
 }
 .sq4.check::after {
   background: radial-gradient(circle, rgba(240, 70, 70, 0.85) 0%, rgba(240, 70, 70, 0.35) 45%, transparent 72%);
@@ -1675,7 +1626,7 @@ p {
   cursor: pointer;
 }
 .board4 .target-capture {
-  box-shadow: inset 0 0 0 0.5cqw rgba(25, 20, 15, 0.32);
+  box-shadow: inset 0 0 0 0.5cqw var(--hl-dot);
 }
 .piece4 {
   position: absolute;
@@ -1690,7 +1641,7 @@ p {
   z-index: 3;
 }
 .piece4 .glyph {
-  font-size: 5.6cqw;
+  font-size: 6.6cqw;
 }
 .piece4.lifted .glyph {
   transform: scale(1.1);

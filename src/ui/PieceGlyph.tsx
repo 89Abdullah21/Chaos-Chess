@@ -1,21 +1,24 @@
 import type { Color, Kind } from '../engine/types';
+import { pieceUrl, set4, type PieceSet } from './pieceArt';
 
-// Filled glyphs for both sides; colour comes from CSS. U+FE0E forces text (not emoji) presentation.
-const GLYPH: Record<Kind, string> = {
-  K: '\u265A\uFE0E',
-  Q: '\u265B\uFE0E',
-  R: '\u265C\uFE0E',
-  B: '\u265D\uFE0E',
-  N: '\u265E\uFE0E',
-  P: '\u265F\uFE0E',
-};
-
-export function PieceGlyph({ kind, color, className = '' }: { kind: Kind; color: Color | 'r' | 'y' | 'g'; className?: string }) {
-  return (
-    <span className={`glyph glyph-${color} ${className}`} aria-hidden>
-      {GLYPH[kind]}
-    </span>
-  );
+/**
+ * A chess piece image. `color` is 'w' | 'b' for two-player sets;
+ * pass `four` to treat 'r' | 'b' | 'y' | 'g' as the four-player colours.
+ * Size follows the font-size (1em square).
+ */
+export function PieceGlyph({
+  kind,
+  color,
+  four = false,
+  className = '',
+}: {
+  kind: Kind;
+  color: Color | 'r' | 'y' | 'g';
+  four?: boolean;
+  className?: string;
+}) {
+  const set: PieceSet = four ? set4[color as keyof typeof set4] : (color as 'w' | 'b');
+  return <span className={`glyph ${className}`} style={{ backgroundImage: pieceUrl(set, kind) }} aria-hidden />;
 }
 
 export const pieceLabel = (color: Color, kind: Kind) =>
