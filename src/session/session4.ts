@@ -1,0 +1,241 @@
+import { think4, type Level } from '../ai/client';
+import { ORDER, createGame4, resign4, tryMove4, type P4, type State4 } from '../engine4/engine4';
+import type { GuestMsg, HostMsg, Seat4 } from '../net/protocol';
+import type { GuestRoom, HostRoom } from '../net/room';
+import { Store } from './store';
+
+export interface Snap4 {
+  kind: 'local' | 'ai' | 'online';
+  /** This screen's seat; null in same-screen games. */
+  me: P4 | null;
+  phase: 'lobby' | 'game';
+  state: State4 | null;
+  seats: Seat4[];
+  thinking: boolean;
+  level: Level;
+  code: string | null;
+  role: 'host' | 'guest' | null;
+  connected: boolean;
+  notice: string | null;
+}
+
+export interface Session4 extends Store<Snap4> {
+  move(from: number, to: number): void;
+  resign(): void;
+  start?(): void;
+  leave(): void;
+}
+
+const COMPUTER = 'Computer';
+
+/** Shared engine for every session that holds the real game (local and online host). */
+abstract class Authority4 extends Store<Snap4> {
+  protected alive = true;
+  protected game: State4 | null = null;
+
+  protected seatOf(c: P4) {
+    return this.snap.seats.find((s) => s.color === c)!;
+  }
+
+  protected commit(next: State4) {
+    this.game = next;
+    this.publish();
+    this.maybeThink();
+  }
+
+  protected publish() {
+    this.set({ state: this.game });
+  }
+
+  protected async maybeThink() {
+    const g = this.game;
+    if (!g || g.result || this.seatOf(g.turn).kind !== 'ai') {
+      if (this.snap.thinking) this.set({ thinking: false });
+      return;
+    }
+    this.set({ thinking: true });
+    const [m] = await Promise.all([think4(g, this.snap.level), new Promise((r) => setTimeout(r, 420))]);
+    if (!this.alive || this.game !== g) return;
+    const next = m ? tryMove4(g, g.turn, m.from, m.to) : resign4(g, g.turn);
+    this.commit(next ?? resign4(g, g.turn));
+  }
+
+  leave() {
+    this.alive = false;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Same screen, or you (Red) against three computers                   */
+/* ------------------------------------------------------------------ */
+
+export class LocalSession4 extends Authority4 implements Session4 {
+  constructor(level: Level | null) {
+    const seats: Seat4[] = ORDER.map((color, i) => ({
+      color,
+      name: level ? (i === 0 ? 'You' : COMPUTER) : `Player ${i + 1}`,
+      kind: level && i > 0 ? 'ai' : 'host',
+    }));
+    super({
+      kind: level ? 'ai' : 'local',
+      me: level ? 'r' : null,
+      phase: 'game',
+      state: null,
+      seats,
+      thinking: false,
+      level: level ?? 'medium',
+      code: null,
+      role: null,
+      connected: true,
+      notice: null,
+    });
+    this.commit(createGame4());
+  }
+
+  move(from: number, to: number) {
+    const g = this.game!;
+    if (this.seatOf(g.turn).kind === 'ai') return;
+    const next = tryMove4(g, g.turn, from, to);
+    if (next) this.commit(next);
+  }
+
+  resign() {
+    const g = this.game!;
+    const who = this.snap.me ?? g.turn;
+    this.commit(resign4(g, who));
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Online host — Red. Empty seats are filled by computers at start.    */
+/* ------------------------------------------------------------------ */
+
+export class HostSession4 extends Authority4 implements Session4 {
+  constructor(private room: HostRoom, myName: string, level: Level) {
+    super({
+      kind: 'online',
+      me: 'r',
+      phase: 'lobby',
+      state: null,
+      seats: ORDER.map((color, i) => ({
+        color,
+        name: i === 0 ? myName : 'Open seat',
+        kind: i === 0 ? 'host' : 'open',
+      })),
+      thinking: false,
+      level,
+      code: room.code,
+      role: 'host',
+      connected: true,
+      notice: null,
+    });
+
+    room.onJoin = (id) => {
+      const seat = this.snap.seats.find((s) => s.kind === 'open');
+      if (!seat || this.snap.phase === 'game') {
+        room.send(id, { t: 'full' } satisfies HostMsg);
+        setTimeout(() => room.kick(id), 300);
+        return;
+      }
+      room.send(id, { t: 'welcome', mode: '4p', seat: seat.color } satisfies HostMsg);
+      this.setSeat(seat.color, { kind: 'guest', peerId: id, name: 'Joining…' });
+    };
+    room.onLeave = (id) => {
+      const seat = this.snap.seats.find((s) => s.peerId === id);
+      if (!seat) return;
+      if (this.snap.phase === 'lobby') this.setSeat(seat.color, { kind: 'open', peerId: undefined, name: 'Open seat' });
+      else {
+        // A player dropped mid-game: a computer takes over their pieces.
+        this.setSeat(seat.color, { kind: 'ai', peerId: undefined, name: `${seat.name} (computer)` });
+        this.set({ notice: `${seat.name} left — a computer took over.` });
+        this.maybeThink();
+      }
+    };
+    room.onMessage = (id, raw) => this.onGuest(id, raw as GuestMsg);
+  }
+
+  setLevel(level: Level) {
+    this.set({ level });
+  }
+
+  private setSeat(c: P4, patch: Partial<Seat4>) {
+    this.set({ seats: this.snap.seats.map((s) => (s.color === c ? { ...s, ...patch } : s)) });
+    this.room.broadcast({ t: 'seats', seats: this.snap.seats } satisfies HostMsg);
+  }
+
+  private onGuest(id: string, m: GuestMsg) {
+    const seat = this.snap.seats.find((s) => s.peerId === id);
+    if (!seat) return;
+    if (m.t === 'hello') this.setSeat(seat.color, { name: String(m.name || 'Friend').slice(0, 20) });
+    else if (m.t === 'move4' && this.game) {
+      const next = tryMove4(this.game, seat.color, m.from, m.to);
+      if (next) this.commit(next);
+    } else if (m.t === 'resign4' && this.game) this.commit(resign4(this.game, seat.color));
+  }
+
+  protected publish() {
+    super.publish();
+    if (this.game) this.room.broadcast({ t: 'state4', state: this.game, seats: this.snap.seats } satisfies HostMsg);
+  }
+
+  start() {
+    const seats = this.snap.seats.map((s): Seat4 => (s.kind === 'open' ? { ...s, kind: 'ai', name: COMPUTER } : s));
+    this.set({ seats, phase: 'game' });
+    this.commit(createGame4());
+  }
+
+  move(from: number, to: number) {
+    if (!this.game) return;
+    const next = tryMove4(this.game, 'r', from, to);
+    if (next) this.commit(next);
+  }
+
+  resign() {
+    if (this.game) this.commit(resign4(this.game, 'r'));
+  }
+
+  leave() {
+    super.leave();
+    this.room.close();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Online guest                                                        */
+/* ------------------------------------------------------------------ */
+
+export class GuestSession4 extends Store<Snap4> implements Session4 {
+  constructor(private room: GuestRoom, seat: P4, code: string) {
+    super({
+      kind: 'online',
+      me: seat,
+      phase: 'lobby',
+      state: null,
+      seats: [],
+      thinking: false,
+      level: 'medium',
+      code,
+      role: 'guest',
+      connected: true,
+      notice: null,
+    });
+    room.onMessage = (raw) => {
+      const m = raw as HostMsg;
+      if (m.t === 'seats') this.set({ seats: m.seats });
+      if (m.t === 'state4') this.set({ state: m.state, seats: m.seats, phase: 'game' });
+    };
+    room.onClose = () => this.set({ connected: false });
+  }
+
+  move(from: number, to: number) {
+    this.room.send({ t: 'move4', from, to } satisfies GuestMsg);
+  }
+
+  resign() {
+    this.room.send({ t: 'resign4' } satisfies GuestMsg);
+  }
+
+  leave() {
+    this.room.close();
+  }
+}

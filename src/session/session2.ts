@@ -1,0 +1,302 @@
+import { think2, type Level } from '../ai/client';
+import { reduce, type Action, type PrivateMessage } from '../engine/actions';
+import { createGame } from '../engine/engine';
+import { viewFor } from '../engine/view';
+import type { Color, GameState, Settings, SetupChoice } from '../engine/types';
+import type { GuestMsg, HostMsg } from '../net/protocol';
+import type { GuestRoom, HostRoom } from '../net/room';
+import { Store } from './store';
+
+export interface Snap2 {
+  kind: 'local' | 'ai' | 'online';
+  /** The player using this screen; null in same-screen games (whoever's turn it is). */
+  me: Color | null;
+  phase: 'waiting' | 'setup' | 'ready' | 'game';
+  settings: Settings;
+  state: GameState | null;
+  privateMsg: PrivateMessage | null;
+  notice: string | null;
+  drawOffer: 'none' | 'sent' | 'received';
+  thinking: boolean;
+  level: Level | null;
+  /** Online only. */
+  code: string | null;
+  role: 'host' | 'guest' | null;
+  oppName: string | null;
+  oppConnected: boolean;
+  oppReady: boolean;
+}
+
+export interface Session2 extends Store<Snap2> {
+  dispatch(a: Action): void;
+  submitSetup(choice: SetupChoice): void;
+  offerDraw(): void;
+  answerDraw(accept: boolean): void;
+  clearPrivate(): void;
+  leave(): void;
+}
+
+const base = (settings: Settings): Snap2 => ({
+  kind: 'local',
+  me: null,
+  phase: 'game',
+  settings,
+  state: null,
+  privateMsg: null,
+  notice: null,
+  drawOffer: 'none',
+  thinking: false,
+  level: null,
+  code: null,
+  role: null,
+  oppName: null,
+  oppConnected: true,
+  oppReady: false,
+});
+
+/* ------------------------------------------------------------------ */
+/* Same screen, or against the computer                                */
+/* ------------------------------------------------------------------ */
+
+export class LocalSession2 extends Store<Snap2> implements Session2 {
+  private full: GameState;
+  private alive = true;
+
+  constructor(settings: Settings, setup: Record<Color, SetupChoice>, private aiLevel: Level | null) {
+    super({ ...base(settings), kind: aiLevel ? 'ai' : 'local', me: aiLevel ? 'w' : null, level: aiLevel });
+    this.full = createGame(settings, setup);
+    this.publish();
+  }
+
+  private publish() {
+    this.set({ state: this.aiLevel ? viewFor(this.full, 'w') : this.full });
+    this.maybeThink();
+  }
+
+  private async maybeThink() {
+    if (!this.aiLevel || this.full.result || this.full.turn !== 'b') return;
+    this.set({ thinking: true });
+    const snapshot = this.full;
+    const [action] = await Promise.all([think2(snapshot, this.aiLevel), new Promise((r) => setTimeout(r, 450))]);
+    if (!this.alive || this.full !== snapshot) return;
+    this.full = reduce(this.full, 'b', action).state;
+    this.set({ thinking: false });
+    this.publish();
+  }
+
+  dispatch(a: Action) {
+    const by = this.aiLevel ? 'w' : this.full.turn;
+    const out = reduce(this.full, by, a);
+    if (out.state !== this.full) {
+      this.full = out.state;
+      this.set({ privateMsg: out.private ?? null, notice: out.notice ?? null });
+      this.publish();
+    } else this.set({ notice: out.notice ?? null });
+  }
+
+  submitSetup() {}
+  offerDraw() {
+    // Same screen: both players are here, so an offer is an agreement.
+    this.dispatch({ t: 'draw' });
+  }
+  answerDraw() {}
+  clearPrivate() {
+    this.set({ privateMsg: null });
+  }
+  leave() {
+    this.alive = false;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Online — host (plays White, runs the rules)                         */
+/* ------------------------------------------------------------------ */
+
+export class HostSession2 extends Store<Snap2> implements Session2 {
+  private full: GameState | null = null;
+  private guest: string | null = null;
+  private mine: SetupChoice | null = null;
+  private theirs: SetupChoice | null = null;
+
+  constructor(private room: HostRoom, settings: Settings, private myName: string) {
+    super({ ...base(settings), kind: 'online', me: 'w', phase: 'waiting', code: room.code, role: 'host', oppConnected: false });
+    room.onJoin = (id) => {
+      if (this.guest || this.full) {
+        room.send(id, { t: 'full' } satisfies HostMsg);
+        setTimeout(() => room.kick(id), 300);
+        return;
+      }
+      this.guest = id;
+      room.send(id, { t: 'welcome', mode: '2p', settings, hostName: this.myName } satisfies HostMsg);
+      this.set({ oppConnected: true, phase: this.mine ? 'ready' : 'setup' });
+    };
+    room.onLeave = (id) => {
+      if (id !== this.guest) return;
+      if (this.full) {
+        this.set({ oppConnected: false });
+        return;
+      }
+      this.guest = null;
+      this.theirs = null;
+      this.set({ oppConnected: false, oppReady: false, oppName: null, phase: 'waiting' });
+    };
+    room.onMessage = (id, raw) => this.onGuest(id, raw as GuestMsg);
+  }
+
+  private send(msg: HostMsg) {
+    if (this.guest) this.room.send(this.guest, msg);
+  }
+
+  private onGuest(id: string, m: GuestMsg) {
+    if (id !== this.guest) return;
+    switch (m.t) {
+      case 'hello':
+        this.set({ oppName: String(m.name || 'Friend').slice(0, 20) });
+        break;
+      case 'setup':
+        if (this.full) return;
+        this.theirs = m.choice;
+        this.set({ oppReady: true });
+        this.maybeStart();
+        break;
+      case 'action': {
+        if (!this.full) return;
+        const out = reduce(this.full, 'b', m.action);
+        if (out.private) this.send({ t: 'private', msg: out.private });
+        if (out.notice) this.send({ t: 'notice', text: out.notice });
+        if (out.state !== this.full) {
+          this.full = out.state;
+          this.publish();
+        }
+        break;
+      }
+      case 'draw-offer':
+        if (this.full && !this.full.result) this.set({ drawOffer: 'received' });
+        break;
+      case 'draw-answer':
+        if (this.snap.drawOffer !== 'sent' || !this.full) return;
+        if (m.accept) {
+          this.full = reduce(this.full, 'w', { t: 'draw' }).state;
+          this.publish();
+        } else this.set({ drawOffer: 'none', notice: 'Your draw offer was declined.' });
+        break;
+    }
+  }
+
+  private maybeStart() {
+    if (!this.mine || !this.theirs || this.full) return;
+    this.full = createGame(this.snap.settings, { w: this.mine, b: this.theirs });
+    this.set({ phase: 'game' });
+    this.publish();
+  }
+
+  private publish() {
+    if (!this.full) return;
+    this.set({ state: viewFor(this.full, 'w'), drawOffer: this.full.result ? 'none' : this.snap.drawOffer });
+    this.send({ t: 'state2', state: viewFor(this.full, 'b') });
+  }
+
+  submitSetup(choice: SetupChoice) {
+    this.mine = choice;
+    this.set({ phase: 'ready' });
+    this.send({ t: 'opp-ready' });
+    this.maybeStart();
+  }
+
+  dispatch(a: Action) {
+    if (!this.full) return;
+    const out = reduce(this.full, 'w', a);
+    this.set({ privateMsg: out.private ?? null, notice: out.notice ?? null });
+    if (out.state !== this.full) {
+      this.full = out.state;
+      this.publish();
+    }
+  }
+
+  offerDraw() {
+    this.send({ t: 'draw-offer' });
+    this.set({ drawOffer: 'sent' });
+  }
+
+  answerDraw(accept: boolean) {
+    if (!this.full || this.snap.drawOffer !== 'received') return;
+    if (accept) {
+      this.full = reduce(this.full, 'w', { t: 'draw' }).state;
+      this.publish();
+    } else {
+      this.send({ t: 'draw-declined' });
+      this.set({ drawOffer: 'none' });
+    }
+  }
+
+  clearPrivate() {
+    this.set({ privateMsg: null });
+  }
+
+  leave() {
+    this.room.close();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Online — guest (plays Black)                                        */
+/* ------------------------------------------------------------------ */
+
+export class GuestSession2 extends Store<Snap2> implements Session2 {
+  constructor(private room: GuestRoom, settings: Settings, hostName: string, code: string) {
+    super({ ...base(settings), kind: 'online', me: 'b', phase: 'setup', code, role: 'guest', oppName: hostName });
+    room.onMessage = (raw) => this.onHost(raw as HostMsg);
+    room.onClose = () => this.set({ oppConnected: false });
+  }
+
+  private onHost(m: HostMsg) {
+    switch (m.t) {
+      case 'opp-ready':
+        this.set({ oppReady: true });
+        break;
+      case 'state2':
+        this.set({ state: m.state, phase: 'game', drawOffer: m.state.result ? 'none' : this.snap.drawOffer });
+        break;
+      case 'private':
+        this.set({ privateMsg: m.msg });
+        break;
+      case 'notice':
+        this.set({ notice: m.text });
+        break;
+      case 'draw-offer':
+        this.set({ drawOffer: 'received' });
+        break;
+      case 'draw-declined':
+        this.set({ drawOffer: 'none', notice: 'Your draw offer was declined.' });
+        break;
+    }
+  }
+
+  submitSetup(choice: SetupChoice) {
+    this.room.send({ t: 'setup', choice } satisfies GuestMsg);
+    this.set({ phase: 'ready' });
+  }
+
+  dispatch(a: Action) {
+    this.set({ notice: null });
+    this.room.send({ t: 'action', action: a } satisfies GuestMsg);
+  }
+
+  offerDraw() {
+    this.room.send({ t: 'draw-offer' } satisfies GuestMsg);
+    this.set({ drawOffer: 'sent' });
+  }
+
+  answerDraw(accept: boolean) {
+    this.room.send({ t: 'draw-answer', accept } satisfies GuestMsg);
+    this.set({ drawOffer: 'none' });
+  }
+
+  clearPrivate() {
+    this.set({ privateMsg: null });
+  }
+
+  leave() {
+    this.room.close();
+  }
+}
