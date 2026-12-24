@@ -13,6 +13,7 @@ import type { Session4 } from '../session/session4';
 import { useStore } from '../session/store';
 import { Board4 } from './Board4';
 import { FlagIcon, FlipIcon, HomeIcon } from './icons';
+import { FourPlayerRules } from './HowToPlay';
 import { Modal } from './Modal';
 
 const POINTS: Record<Kind4, number> = { P: 1, N: 3, B: 3, R: 5, Q: 9, K: 20 };
@@ -256,13 +257,7 @@ export function Game4({
       {dialog === 'help' && (
         <Modal onClose={() => setDialog(null)} wide>
           <h2>Four-player chess</h2>
-          <ul className="plain-list">
-            <li>Free-for-all: everyone plays against everyone. Turns go clockwise — Red, Blue, Yellow, Green.</li>
-            <li>Pieces move as in normal chess. Castling works on each side; there is no en passant.</li>
-            <li>Pawns promote to a queen when they reach the 8th rank — the far edge of the centre.</li>
-            <li>A player who is checkmated or stalemated on their turn is out, and their pieces leave the board.</li>
-            <li>The last king standing wins. Points show the value of the pieces each player has captured.</li>
-          </ul>
+          <FourPlayerRules />
           <div className="modal-actions">
             <button className="btn primary" onClick={() => setDialog(null)}>Got it</button>
           </div>

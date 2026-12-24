@@ -41,6 +41,18 @@ export const RULES = [
 
 export type RuleKey = (typeof RULES)[number]['key'];
 
+export function FourPlayerRules() {
+  return (
+    <ul className="plain-list">
+      <li>Free-for-all: everyone plays against everyone. Turns go clockwise — Red, Blue, Yellow, Green.</li>
+      <li>Pieces move as in normal chess. Castling works on each side; there is no en passant.</li>
+      <li>Pawns promote to a queen when they reach the 8th rank — the far edge of the centre.</li>
+      <li>A player who is checkmated or stalemated on their turn is out, and their pieces leave the board.</li>
+      <li>The last king standing wins. Points show the value of the pieces each player has captured.</li>
+    </ul>
+  );
+}
+
 export function HowToPlay({ onClose }: { onClose: () => void }) {
   return (
     <Modal onClose={onClose} wide>

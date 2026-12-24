@@ -8,7 +8,7 @@ import { HostRoom, normalizeCode } from './net/room';
 import { joinByCode } from './session/join';
 import { HostSession2, LocalSession2, type Session2 } from './session/session2';
 import { HostSession4, LocalSession4, type Session4 } from './session/session4';
-import { Home, ModeScreen, type StartChoice } from './ui/Menu';
+import { Home, ModeScreen, type OpponentPick, type StartChoice } from './ui/Menu';
 import { Play2, Play4 } from './ui/Rooms';
 import { Setup } from './ui/Setup';
 
@@ -52,6 +52,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>({ s: 'home' });
   const [settings, setSettings] = useState<Settings>(() => load(SETTINGS_KEY, DEFAULT_SETTINGS));
   const [name, setName] = useState<string>(() => load(NAME_KEY, ''));
+  const [pick, setPick] = useState<OpponentPick>({ kind: 'ai', level: 'medium' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [initialCode] = useState(inviteCode);
@@ -155,6 +156,11 @@ export default function App() {
           mode={screen.mode}
           settings={settings}
           onSettings={updateSettings}
+          pick={pick}
+          onPick={(p) => {
+            setError(null);
+            setPick(p);
+          }}
           onBack={goHome}
           onStart={(c) => start(screen.mode, c)}
           busy={busy}

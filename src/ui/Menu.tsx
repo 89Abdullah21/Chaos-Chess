@@ -1,14 +1,38 @@
-import { useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { LEVEL_LABEL, type Level } from '../ai/client';
+import { initialBoard } from '../engine/engine';
 import type { Settings } from '../engine/types';
+import { createGame4 } from '../engine4/engine4';
 import { CODE_LENGTH, normalizeCode } from '../net/room';
 import type { GameMode } from '../net/protocol';
-import { HowToPlay, RULES } from './HowToPlay';
-import { PieceGlyph } from './PieceGlyph';
+import { Board } from './Board';
+import { Board4 } from './Board4';
+import { FourPlayerRules, HowToPlay, RULES } from './HowToPlay';
+import { ComputerIcon, GlobeIcon, ScreenIcon } from './icons';
+
+const LEVELS: Level[] = ['easy', 'medium', 'hard'];
 
 /* ------------------------------------------------------------------ */
 /* Home                                                                */
 /* ------------------------------------------------------------------ */
+
+const NO_MARKS = new Map<number, never>();
+const noop = () => {};
+
+/** The real board in its starting position, used as a still picture. */
+function BoardPreview({ mode }: { mode: GameMode }) {
+  const board2 = useMemo(() => initialBoard(), []);
+  const board4 = useMemo(() => createGame4().board, []);
+  return (
+    <span className="mode-preview" aria-hidden>
+      {mode === '2p' ? (
+        <Board board={board2} lo={0} hi={7} />
+      ) : (
+        <Board4 board={board4} bottom="r" selected={null} targets={NO_MARKS} marks={NO_MARKS} onSquare={noop} />
+      )}
+    </span>
+  );
+}
 
 export function Home({
   onPick,
@@ -29,69 +53,65 @@ export function Home({
 }) {
   const [code, setCode] = useState(initialCode);
   const ready = code.length === CODE_LENGTH;
+  const invited = initialCode.length === CODE_LENGTH;
+
+  const join = (
+    <form
+      className="card join-card"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready && !joining) onJoin(code);
+      }}
+    >
+      <div className="join-head">
+        <h2>{invited ? 'You’re invited to a game' : 'Join a friend'}</h2>
+        <p className="muted small">{invited ? 'Add your name and join.' : 'Enter the room code they sent you.'}</p>
+      </div>
+      <input
+        className="code-input"
+        value={code}
+        onChange={(e) => setCode(normalizeCode(e.target.value))}
+        placeholder="Room code"
+        aria-label="Room code"
+        autoComplete="off"
+        spellCheck={false}
+      />
+      <NameField name={name} onName={onName} />
+      <button className={`btn big${ready ? ' primary' : ''}`} disabled={!ready || joining} type="submit">
+        {joining ? 'Joining…' : 'Join'}
+      </button>
+      {joinError && (
+        <p className="error small" role="alert">
+          {joinError}
+        </p>
+      )}
+    </form>
+  );
 
   return (
-    <div className="home">
+    <main className="menu">
       <header className="hero">
-        <div className="hero-mark">
-          <PieceGlyph kind="Q" color="w" />
-          <PieceGlyph kind="K" color="b" />
-        </div>
         <h1>Chaos Chess</h1>
-        <p className="tagline">Chess with secrets, spies and a shrinking board — or four players at once.</p>
+        <p className="tagline">Chess with secrets, spies and a shrinking board.</p>
       </header>
+
+      {invited && join}
 
       <div className="mode-grid">
         <button className="mode-card" onClick={() => onPick('2p')}>
-          <div className="mode-art two">
-            <PieceGlyph kind="K" color="w" />
-            <PieceGlyph kind="K" color="b" />
-          </div>
-          <div className="mode-title">2 Players</div>
-          <div className="mode-sub">Chaos rules: collapsing board, secret queen, spies and hidden mines.</div>
+          <BoardPreview mode="2p" />
+          <span className="mode-title">2 players</span>
+          <span className="mode-sub">Secret queens, sleeper agents, hidden mines and a collapsing board.</span>
         </button>
         <button className="mode-card" onClick={() => onPick('4p')}>
-          <div className="mode-art four">
-            {(['r', 'b', 'y', 'g'] as const).map((c) => (
-              <PieceGlyph key={c} kind="K" color={c} four />
-            ))}
-          </div>
-          <div className="mode-title">4 Players</div>
-          <div className="mode-sub">Classic free-for-all on the cross-shaped board. Last king standing wins.</div>
+          <BoardPreview mode="4p" />
+          <span className="mode-title">4 players</span>
+          <span className="mode-sub">Classic rules, everyone for themselves. Last king standing wins.</span>
         </button>
       </div>
 
-      <form
-        className="card join-card"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (ready && !joining) onJoin(code);
-        }}
-      >
-        <div className="join-head">
-          <h3>Have a room code?</h3>
-          <span className="muted small">Join a friend's game</span>
-        </div>
-        <div className="join-row">
-          <input
-            className="code-input"
-            value={code}
-            onChange={(e) => setCode(normalizeCode(e.target.value))}
-            placeholder="ROOM CODE"
-            aria-label="Room code"
-            autoComplete="off"
-            spellCheck={false}
-          />
-          <NameField name={name} onName={onName} />
-        </div>
-        {ready && (
-          <button className="btn primary big join-btn" disabled={joining} type="submit">
-            {joining ? 'Joining…' : 'Join room'}
-          </button>
-        )}
-        {joinError && <p className="error small">{joinError}</p>}
-      </form>
-    </div>
+      {!invited && join}
+    </main>
   );
 }
 
@@ -109,7 +129,7 @@ export function NameField({ name, onName }: { name: string; onName: (n: string) 
 }
 
 /* ------------------------------------------------------------------ */
-/* Mode options: computer or friends                                   */
+/* Mode options: who to play, and with which rules                     */
 /* ------------------------------------------------------------------ */
 
 export type StartChoice =
@@ -117,10 +137,18 @@ export type StartChoice =
   | { kind: 'local' }
   | { kind: 'online' };
 
+/** What is currently selected on the mode screen. Kept by the app so it survives going back. */
+export interface OpponentPick {
+  kind: StartChoice['kind'];
+  level: Level;
+}
+
 export function ModeScreen({
   mode,
   settings,
   onSettings,
+  pick,
+  onPick,
   onBack,
   onStart,
   busy,
@@ -131,6 +159,8 @@ export function ModeScreen({
   mode: GameMode;
   settings: Settings;
   onSettings: (s: Settings) => void;
+  pick: OpponentPick;
+  onPick: (p: OpponentPick) => void;
   onBack: () => void;
   onStart: (c: StartChoice) => void;
   busy: boolean;
@@ -138,61 +168,107 @@ export function ModeScreen({
   name: string;
   onName: (n: string) => void;
 }) {
-  const [level, setLevel] = useState<Level>('medium');
+  const two = mode === '2p';
+  const opponents = [
+    {
+      kind: 'ai',
+      icon: ComputerIcon,
+      title: 'Computer',
+      sub: two ? 'You play White' : 'You play Red against three computers',
+    },
+    {
+      kind: 'online',
+      icon: GlobeIcon,
+      title: 'Friends online',
+      sub: 'Create a room and share its code',
+    },
+    {
+      kind: 'local',
+      icon: ScreenIcon,
+      title: 'Same screen',
+      sub: two ? 'Pass one device back and forth' : 'Four players share one device',
+    },
+  ] as const;
+
+  const start = () => onStart(pick.kind === 'ai' ? { kind: 'ai', level: pick.level } : { kind: pick.kind });
 
   return (
-    <div className="home">
+    <main className="menu">
       <div className="screen-head">
         <button className="btn ghost small" onClick={onBack}>
           ← Back
         </button>
-        <h2>{mode === '2p' ? '2 Players' : '4 Players'}</h2>
+        <h1>{two ? '2 players' : '4 players'}</h1>
         <span />
       </div>
 
-      <section className="card choice-card">
-        <div className="choice-head">
-          <h3>Play vs Computer</h3>
-          <span className="muted small">{mode === '2p' ? 'You play White' : 'You play Red against three computers'}</span>
-        </div>
-        <div className="level-grid">
-          {(['easy', 'medium', 'hard'] as Level[]).map((l) => (
-            <button key={l} className={`level${level === l ? ' active' : ''}`} onClick={() => setLevel(l)}>
-              <span className="level-name">{LEVEL_LABEL[l]}</span>
-              <span className="level-bars" aria-hidden>
-                {[0, 1, 2].map((i) => (
-                  <span key={i} className={i <= ['easy', 'medium', 'hard'].indexOf(l) ? 'on' : ''} />
-                ))}
-              </span>
-            </button>
-          ))}
-        </div>
-        <button className="btn primary big wide" onClick={() => onStart({ kind: 'ai', level })}>
-          Play vs Computer
-        </button>
-      </section>
-
-      <section className="card choice-card">
-        <div className="choice-head">
-          <h3>Play with Friends</h3>
-          <span className="muted small">Online with a room code, or pass one device around</span>
-        </div>
-        <div className="friend-grid">
-          <div className="friend-online">
-            <NameField name={name} onName={onName} />
-            <button className="btn primary big" disabled={busy} onClick={() => onStart({ kind: 'online' })}>
-              {busy ? 'Creating room…' : 'Create online room'}
-            </button>
+      <div className="mode-layout">
+        <section className="card menu-card opponent-card">
+          <h2>Play against</h2>
+          <div className="opponents">
+            {opponents.map((o) => (
+              <button
+                key={o.kind}
+                className={`opponent${pick.kind === o.kind ? ' active' : ''}`}
+                aria-pressed={pick.kind === o.kind}
+                disabled={busy}
+                onClick={() => onPick({ ...pick, kind: o.kind })}
+              >
+                <o.icon size={20} />
+                <span className="rule-text">
+                  <span className="rule-title">{o.title}</span>
+                  <span className="rule-short">{o.sub}</span>
+                </span>
+                <span className="radio" aria-hidden />
+              </button>
+            ))}
           </div>
-          <button className="btn big" onClick={() => onStart({ kind: 'local' })}>
-            Same screen
+          {pick.kind === 'ai' && (
+            <div className="field">
+              <span className="field-label">Difficulty</span>
+              <div className="segmented fill">
+                {LEVELS.map((l) => (
+                  <button
+                    key={l}
+                    className={pick.level === l ? 'active' : ''}
+                    aria-pressed={pick.level === l}
+                    onClick={() => onPick({ ...pick, level: l })}
+                  >
+                    {LEVEL_LABEL[l]}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {pick.kind === 'online' && (
+            <div className="field">
+              <span className="field-label">Name your friends will see</span>
+              <NameField name={name} onName={onName} />
+            </div>
+          )}
+        </section>
+
+        {two ? (
+          <RulesCard settings={settings} onChange={onSettings} />
+        ) : (
+          <section className="card menu-card side-card">
+            <h2>How it works</h2>
+            <FourPlayerRules />
+          </section>
+        )}
+
+        <div className="start-bar">
+          {error && (
+            <p className="error small" role="alert">
+              {error}
+            </p>
+          )}
+          <button className="btn primary big wide" disabled={busy} onClick={start}>
+            {pick.kind === 'online' ? (busy ? 'Creating room…' : 'Create room') : 'Start game'}
           </button>
         </div>
-        {error && <p className="error small">{error}</p>}
-      </section>
-
-      {mode === '2p' && <RulesCard settings={settings} onChange={onSettings} />}
-    </div>
+      </div>
+    </main>
   );
 }
 
@@ -211,9 +287,9 @@ export function RulesCard({ settings, onChange }: { settings: Settings; onChange
   };
 
   return (
-    <section className="card rules-card">
+    <section className="card menu-card side-card">
       <div className="card-head">
-        <h3>Chaos rules</h3>
+        <h2>Chaos rules</h2>
         <button className="link" onClick={() => setHelp(true)}>
           How to play
         </button>
@@ -222,42 +298,38 @@ export function RulesCard({ settings, onChange }: { settings: Settings; onChange
         {RULES.map((r) => {
           const on = settings[r.key];
           return (
-            <button
-              key={r.key}
-              className={`rule-toggle${on ? ' on' : ''}`}
-              onClick={() => toggle(r.key)}
-              aria-pressed={on}
-            >
-              <span className="rule-icon">
-                <r.icon size={18} />
-              </span>
-              <span className="rule-text">
-                <span className="rule-title">{r.title}</span>
-                <span className="rule-short">{r.short}</span>
-              </span>
-              <span className="switch" aria-hidden>
-                <span />
-              </span>
-            </button>
+            <Fragment key={r.key}>
+              <button className={`rule-toggle${on ? ' on' : ''}`} onClick={() => toggle(r.key)} aria-pressed={on}>
+                <r.icon size={20} />
+                <span className="rule-text">
+                  <span className="rule-title">{r.title}</span>
+                  <span className="rule-short">{r.short}</span>
+                </span>
+                <span className="switch" aria-hidden>
+                  <span />
+                </span>
+              </button>
+              {r.key === 'shrink' && on && (
+                <div className="interval">
+                  <span>Every</span>
+                  <div className="segmented">
+                    {[6, 8, 10, 12].map((n) => (
+                      <button
+                        key={n}
+                        className={settings.shrinkEvery === n ? 'active' : ''}
+                        aria-pressed={settings.shrinkEvery === n}
+                        onClick={() => onChange({ ...settings, shrinkEvery: n })}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                  <span>moves</span>
+                </div>
+              )}
+            </Fragment>
           );
         })}
-      </div>
-
-      <div className={`interval${settings.shrink ? '' : ' disabled'}`}>
-        <span className="muted">Board collapses every</span>
-        <div className="segmented">
-          {[6, 8, 10, 12].map((n) => (
-            <button
-              key={n}
-              className={settings.shrinkEvery === n ? 'active' : ''}
-              onClick={() => onChange({ ...settings, shrinkEvery: n })}
-              disabled={!settings.shrink}
-            >
-              {n}
-            </button>
-          ))}
-        </div>
-        <span className="muted">moves</span>
       </div>
       {help && <HowToPlay onClose={() => setHelp(false)} />}
     </section>

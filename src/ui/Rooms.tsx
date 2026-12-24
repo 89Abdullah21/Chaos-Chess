@@ -48,7 +48,7 @@ export function RoomCode({ code }: { code: string }) {
 
 function Waiting({ title, body, children, onLeave }: { title: string; body: string; children?: ReactNode; onLeave: () => void }) {
   return (
-    <div className="handoff">
+    <div className="handoff menu-theme">
       <div className="handoff-card wide">
         <div className="spinner" aria-hidden />
         <h2>{title}</h2>
@@ -123,12 +123,12 @@ export function Play4({ session, onMenu, onRematch }: { session: Session4; onMen
   const host = snap.role === 'host';
   const joined = snap.seats.filter((s) => s.kind === 'guest').length;
   return (
-    <div className="home">
+    <main className="menu narrow">
       <div className="screen-head">
         <button className="btn ghost small" onClick={onMenu}>
           ← Leave
         </button>
-        <h2>4-player room</h2>
+        <h1>4-player room</h1>
         <span />
       </div>
       {snap.code && (
@@ -151,15 +151,15 @@ export function Play4({ session, onMenu, onRematch }: { session: Session4; onMen
         ))}
       </div>
       {host ? (
-        <div className="card choice-card">
-          <div className="choice-head">
-            <h3>Start the game</h3>
+        <div className="card menu-card">
+          <div>
+            <h2>Start the game</h2>
             <span className="muted small">
               {3 - joined > 0 ? `${3 - joined} empty seat${3 - joined > 1 ? 's' : ''} will be played by computers.` : 'All seats are taken.'}
             </span>
           </div>
           {3 - joined > 0 && (
-            <div className="segmented">
+            <div className="segmented fill">
               {(['easy', 'medium', 'hard'] as Level[]).map((l) => (
                 <button
                   key={l}
@@ -180,6 +180,6 @@ export function Play4({ session, onMenu, onRematch }: { session: Session4; onMen
           You are {NAMES[snap.me!]}. Waiting for the host to start the game…
         </p>
       )}
-    </div>
+    </main>
   );
 }
