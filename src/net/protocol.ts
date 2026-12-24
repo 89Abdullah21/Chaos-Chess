@@ -9,6 +9,8 @@ export interface Seat4 {
   name: string;
   kind: 'host' | 'guest' | 'ai' | 'open';
   peerId?: string;
+  /** This guest has asked for another game. */
+  rematch?: boolean;
 }
 
 /** Host → guest */
@@ -22,6 +24,8 @@ export type HostMsg =
   | { t: 'notice'; text: string }
   | { t: 'draw-offer' }
   | { t: 'draw-declined' }
+  | { t: 'rematch' }
+  | { t: 'rematch-start' }
   | { t: 'seats'; seats: Seat4[] }
   | { t: 'state4'; state: State4; seats: Seat4[] };
 
@@ -32,5 +36,6 @@ export type GuestMsg =
   | { t: 'action'; action: Action }
   | { t: 'draw-offer' }
   | { t: 'draw-answer'; accept: boolean }
+  | { t: 'rematch' }
   | { t: 'move4'; from: number; to: number }
   | { t: 'resign4' };

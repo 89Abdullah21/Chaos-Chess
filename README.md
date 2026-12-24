@@ -98,6 +98,7 @@ flowchart LR
 
 - 🔁 **Works across networks.** If two browsers can't connect directly, the game switches to a relay through public MQTT servers. Messages are encrypted with a key made from the room code.
 - 🤫 **Secrets stay hidden.** In two-player games, the host's browser sends the guest only what they're allowed to see.
+- 🔄 **Rematch in the same room.** In two-player games, the rematch starts once both players agree. In four-player games, the host starts it and guests can ask for one.
 - 🤖 **Empty seats get filled.** In four-player rooms, computers take any free seats and replace players who drop out.
 
 <details>

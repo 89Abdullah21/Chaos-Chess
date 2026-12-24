@@ -139,6 +139,11 @@ export function Game2({
     if (over) setOverOpen(true);
   }, [over]);
 
+  // Someone studying the final board should still see the invitation.
+  useEffect(() => {
+    if (snap.rematch === 'received') setOverOpen(true);
+  }, [snap.rematch]);
+
   /* ---------------- derived board decorations ---------------- */
 
   const moves = useMemo(
@@ -614,12 +619,25 @@ export function Game2({
               ))}
             </div>
           )}
+          {snap.kind === 'online' && (!snap.oppConnected || snap.rematch !== 'none') && (
+            <p className="muted center" role="status">
+              {!snap.oppConnected
+                ? `${oppLabel} left the room.`
+                : snap.rematch === 'sent'
+                  ? `Rematch offered. Waiting for ${oppLabel}…`
+                  : `${oppLabel} wants a rematch!`}
+            </p>
+          )}
           <div className="modal-actions">
             <button className="btn ghost" onClick={() => setOverOpen(false)}>View board</button>
-            <button className={`btn ${onRematch ? 'ghost' : 'primary'}`} onClick={onMenu}>Main menu</button>
-            {onRematch && (
-              <button className="btn primary" onClick={onRematch}>Play again</button>
-            )}
+            <button className="btn ghost" onClick={onMenu}>Main menu</button>
+            <button
+              className="btn primary"
+              disabled={snap.kind === 'online' && (!snap.oppConnected || snap.rematch === 'sent')}
+              onClick={() => (onRematch ? onRematch() : session.requestRematch?.())}
+            >
+              {snap.rematch === 'received' ? 'Accept rematch' : 'Rematch'}
+            </button>
           </div>
         </Modal>
       )}

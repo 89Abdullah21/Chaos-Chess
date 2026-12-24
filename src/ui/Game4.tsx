@@ -110,6 +110,7 @@ export function Game4({
 
   const score = (c: P4) => state.captured[c].reduce((n, p) => n + POINTS[p.kind], 0);
   const myColor = snap.me;
+  const asked = !!snap.seats.find((s) => s.color === myColor)?.rematch;
   const amOut = myColor ? !state.alive[myColor] : false;
 
   const statusOf = (c: P4) => {
@@ -276,14 +277,26 @@ export function Game4({
                   <span className="muted small">{i + 1}.</span>
                   <span className={`turn-dot dot4-${c}`} />
                   <span className="grow">{snap.seats.find((s) => s.color === c)?.name ?? NAMES[c]}</span>
+                  {snap.seats.find((s) => s.color === c)?.rematch && <span className="player-status">Wants a rematch</span>}
                   <span className="player-score">{score(c)} pts</span>
                 </div>
               ))}
           </div>
+          {snap.role === 'guest' && (!snap.connected || asked) && (
+            <p className="muted center" role="status">
+              {snap.connected ? 'Waiting for the host to start the rematch…' : 'The host closed the room.'}
+            </p>
+          )}
           <div className="modal-actions">
             <button className="btn ghost" onClick={() => setOverOpen(false)}>View board</button>
-            <button className={`btn ${onRematch ? 'ghost' : 'primary'}`} onClick={onMenu}>Main menu</button>
-            {onRematch && <button className="btn primary" onClick={onRematch}>Play again</button>}
+            <button className="btn ghost" onClick={onMenu}>Main menu</button>
+            <button
+              className="btn primary"
+              disabled={snap.role === 'guest' && (!snap.connected || asked)}
+              onClick={() => (onRematch ? onRematch() : session.requestRematch?.())}
+            >
+              {snap.role === 'guest' ? 'Ask for rematch' : 'Rematch'}
+            </button>
           </div>
         </Modal>
       )}

@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_SETTINGS } from '../engine/engine';
+import type { SetupChoice } from '../engine/types';
+import type { HostMsg } from '../net/protocol';
+import type { GuestRoom, HostRoom } from '../net/room';
+import { GuestSession2, HostSession2 } from './session2';
+import { GuestSession4, HostSession4 } from './session4';
+
+/** An in-memory room: messages arrive instantly, copied as they would be on the wire. */
+function fakeRoom() {
+  const guests = new Map<string, GuestRoom>();
+  const host = {
+    code: 'ABC234',
+    onJoin: (_id: string) => {},
+    onLeave: (_id: string) => {},
+    onMessage: (_id: string, _msg: unknown) => {},
+    send: (id: string, msg: unknown) => guests.get(id)?.onMessage?.(structuredClone(msg)),
+    broadcast: (msg: unknown) => guests.forEach((_, id) => host.send(id, msg)),
+    kick: () => {},
+    close: () => guests.forEach((g) => g.onClose()),
+  };
+  const join = (id: string) => {
+    const early: HostMsg[] = [];
+    const guest = {
+      onMessage: (m: unknown) => void early.push(m as HostMsg),
+      onClose: () => {},
+      send: (msg: unknown) => host.onMessage(id, structuredClone(msg)),
+      close: () => {
+        guests.delete(id);
+        host.onLeave(id);
+      },
+    } as unknown as GuestRoom;
+    guests.set(id, guest);
+    host.onJoin(id);
+    return { guest, welcome: early[0] };
+  };
+  return { host: host as unknown as HostRoom, join };
+}
+
+const plain = { ...DEFAULT_SETTINGS, secretQueen: false, sleeperAgent: false, mines: false, spyHunt: false };
+const none: SetupChoice = { secretQueenId: null, agentTargetId: null, mines: [] };
+
+function finished2() {
+  const room = fakeRoom();
+  const host = new HostSession2(room.host, plain, 'Ann');
+  const guest = new GuestSession2(room.join('g').guest, plain, 'Ann', 'ABC234');
+  host.submitSetup(none);
+  guest.submitSetup(none);
+  host.dispatch({ t: 'resign' });
+  expect(guest.getSnap().state?.result?.winner).toBe('b');
+  return { host, guest };
+}
+
+describe('two-player rematch', () => {
+  it.each(['host', 'guest'] as const)('starts a new game once both agree (%s asks first)', (first) => {
+    const { host, guest } = finished2();
+    const [a, b] = first === 'host' ? [host, guest] : [guest, host];
+    a.requestRematch();
+    expect(a.getSnap()).toMatchObject({ phase: 'game', rematch: 'sent' });
+    expect(b.getSnap()).toMatchObject({ phase: 'game', rematch: 'received' });
+    b.requestRematch();
+    for (const s of [host, guest]) expect(s.getSnap()).toMatchObject({ phase: 'setup', state: null, rematch: 'none' });
+    guest.submitSetup(none);
+    host.submitSetup(none);
+    for (const s of [host, guest]) {
+      expect(s.getSnap().phase).toBe('game');
+      expect(s.getSnap().state).toMatchObject({ result: null, turn: 'w', log: [] });
+    }
+  });
+
+  it('cannot be requested mid-game or after the opponent leaves', () => {
+    const { host, guest } = finished2();
+    guest.leave();
+    host.requestRematch();
+    expect(host.getSnap()).toMatchObject({ rematch: 'none', oppConnected: false });
+  });
+});
+
+describe('four-player rematch', () => {
+  it('lets guests ask and the host restart with the same players', () => {
+    const room = fakeRoom();
+    const host = new HostSession4(room.host, 'Ann', 'easy');
+    const guests = ['x', 'y', 'z'].map((id) => {
+      const { guest, welcome } = room.join(id);
+      if (welcome.t !== 'welcome' || welcome.mode !== '4p') throw new Error('no welcome');
+      const s = new GuestSession4(guest, welcome.seat, 'ABC234');
+      guest.send({ t: 'hello', name: id });
+      return s;
+    });
+    host.start();
+    guests[0].requestRematch(); // ignored: the game is still on
+    host.resign();
+    guests[0].resign();
+    guests[1].resign();
+    expect(host.getSnap().state?.result).toBeTruthy();
+
+    guests[0].requestRematch();
+    expect(host.getSnap().seats.map((s) => !!s.rematch)).toEqual([false, true, false, false]);
+    host.requestRematch();
+    for (const s of [host, ...guests]) {
+      expect(s.getSnap().state).toMatchObject({ result: null, ply: 0, out: [] });
+      expect(s.getSnap().seats.map((x) => x.name)).toEqual(['Ann', 'x', 'y', 'z']);
+      expect(s.getSnap().seats.some((x) => x.rematch)).toBe(false);
+    }
+  });
+});

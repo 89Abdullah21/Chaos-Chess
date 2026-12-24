@@ -17,6 +17,8 @@ export interface Snap2 {
   privateMsg: PrivateMessage | null;
   notice: string | null;
   drawOffer: 'none' | 'sent' | 'received';
+  /** Online only: who has asked for another game. It starts once both have. */
+  rematch: 'none' | 'sent' | 'received';
   thinking: boolean;
   level: Level | null;
   /** Online only. */
@@ -32,6 +34,8 @@ export interface Session2 extends Store<Snap2> {
   submitSetup(choice: SetupChoice): void;
   offerDraw(): void;
   answerDraw(accept: boolean): void;
+  /** Online only: ask for (or agree to) another game in the same room. */
+  requestRematch?(): void;
   clearPrivate(): void;
   leave(): void;
 }
@@ -45,6 +49,7 @@ const base = (settings: Settings): Snap2 => ({
   privateMsg: null,
   notice: null,
   drawOffer: 'none',
+  rematch: 'none',
   thinking: false,
   level: null,
   code: null,
@@ -53,6 +58,17 @@ const base = (settings: Settings): Snap2 => ({
   oppConnected: true,
   oppReady: false,
 });
+
+/** Back to choosing secrets, with nothing left over from the last game. */
+const FRESH = {
+  phase: 'setup',
+  state: null,
+  privateMsg: null,
+  notice: null,
+  drawOffer: 'none',
+  rematch: 'none',
+  oppReady: false,
+} satisfies Partial<Snap2>;
 
 /* ------------------------------------------------------------------ */
 /* Same screen, or against the computer                                */
@@ -180,7 +196,29 @@ export class HostSession2 extends Store<Snap2> implements Session2 {
           this.publish();
         } else this.set({ drawOffer: 'none', notice: 'Your draw offer was declined.' });
         break;
+      case 'rematch':
+        if (!this.full?.result) return;
+        if (this.snap.rematch === 'sent') this.restart();
+        else this.set({ rematch: 'received' });
+        break;
     }
+  }
+
+  requestRematch() {
+    if (!this.full?.result || !this.snap.oppConnected) return;
+    if (this.snap.rematch === 'received') this.restart();
+    else {
+      this.set({ rematch: 'sent' });
+      this.send({ t: 'rematch' });
+    }
+  }
+
+  private restart() {
+    this.full = null;
+    this.mine = null;
+    this.theirs = null;
+    this.send({ t: 'rematch-start' });
+    this.set(FRESH);
   }
 
   private maybeStart() {
@@ -269,7 +307,20 @@ export class GuestSession2 extends Store<Snap2> implements Session2 {
       case 'draw-declined':
         this.set({ drawOffer: 'none', notice: 'Your draw offer was declined.' });
         break;
+      case 'rematch':
+        // If we asked at the same moment, the host starts the game on receiving ours.
+        if (this.snap.rematch === 'none') this.set({ rematch: 'received' });
+        break;
+      case 'rematch-start':
+        this.set(FRESH);
+        break;
     }
+  }
+
+  requestRematch() {
+    if (!this.snap.state?.result || !this.snap.oppConnected) return;
+    this.set({ rematch: 'sent' });
+    this.room.send({ t: 'rematch' } satisfies GuestMsg);
   }
 
   submitSetup(choice: SetupChoice) {

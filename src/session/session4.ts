@@ -23,6 +23,8 @@ export interface Session4 extends Store<Snap4> {
   move(from: number, to: number): void;
   resign(): void;
   start?(): void;
+  /** Online only: the host starts another game; a guest asks the host for one. */
+  requestRematch?(): void;
   leave(): void;
 }
 
@@ -146,7 +148,7 @@ export class HostSession4 extends Authority4 implements Session4 {
       if (this.snap.phase === 'lobby') this.setSeat(seat.color, { kind: 'open', peerId: undefined, name: 'Open seat' });
       else {
         // A player dropped mid-game: a computer takes over their pieces.
-        this.setSeat(seat.color, { kind: 'ai', peerId: undefined, name: `${seat.name} (computer)` });
+        this.setSeat(seat.color, { kind: 'ai', peerId: undefined, rematch: false, name: `${seat.name} (computer)` });
         this.set({ notice: `${seat.name} left — a computer took over.` });
         this.maybeThink();
       }
@@ -171,6 +173,7 @@ export class HostSession4 extends Authority4 implements Session4 {
       const next = tryMove4(this.game, seat.color, m.from, m.to);
       if (next) this.commit(next);
     } else if (m.t === 'resign4' && this.game) this.commit(resign4(this.game, seat.color));
+    else if (m.t === 'rematch' && this.game?.result) this.setSeat(seat.color, { rematch: true });
   }
 
   protected publish() {
@@ -179,9 +182,17 @@ export class HostSession4 extends Authority4 implements Session4 {
   }
 
   start() {
-    const seats = this.snap.seats.map((s): Seat4 => (s.kind === 'open' ? { ...s, kind: 'ai', name: COMPUTER } : s));
-    this.set({ seats, phase: 'game' });
+    const seats = this.snap.seats.map((s): Seat4 => ({
+      ...s,
+      rematch: false,
+      ...(s.kind === 'open' ? { kind: 'ai', name: COMPUTER } : {}),
+    }));
+    this.set({ seats, phase: 'game', notice: null });
     this.commit(createGame4());
+  }
+
+  requestRematch() {
+    if (this.game?.result) this.start();
   }
 
   move(from: number, to: number) {
@@ -233,6 +244,10 @@ export class GuestSession4 extends Store<Snap4> implements Session4 {
 
   resign() {
     this.room.send({ t: 'resign4' } satisfies GuestMsg);
+  }
+
+  requestRematch() {
+    if (this.snap.state?.result) this.room.send({ t: 'rematch' } satisfies GuestMsg);
   }
 
   leave() {
