@@ -8,6 +8,7 @@ import type { GuestMsg, HostMsg } from '../net/protocol';
 import type { GuestRoom, HostRoom } from '../net/room';
 import { addChat, cleanChat, limiter, type ChatMsg } from './chat';
 import { GameStore } from './timeline';
+import { VoiceCall, type VoiceMsg } from './voice';
 
 export interface Snap2 {
   kind: 'local' | 'ai' | 'online';
@@ -48,6 +49,8 @@ export interface Session2 extends GameStore<GameState, Snap2> {
   sendChat?(text: string): boolean;
   readChat?(): void;
   muteChat?(muted: boolean): void;
+  /** Online only. Lasts through rematches, like the chat. */
+  voice?: VoiceCall;
   clearPrivate(): void;
   leave(): void;
 }
@@ -153,13 +156,19 @@ export class LocalSession2 extends GameStore<GameState, Snap2> implements Sessio
   }
 }
 
-/** Chat works the same way for both ends of an online game. */
+/** Chat and voice work the same way for both ends of an online game. */
 abstract class OnlineSession2 extends GameStore<GameState, Snap2> {
   private maySend = limiter(6, 5000);
   // A little looser, as messages can bunch up on the way.
   private mayReceive = limiter(10, 5000);
 
-  protected abstract transmitChat(text: string): void;
+  readonly voice = new VoiceCall(
+    this.snap.role === 'host',
+    (v) => this.transmit({ t: 'voice', v }),
+    () => this.snap.chatMuted,
+  );
+
+  protected abstract transmit(m: { t: 'chat'; text: string } | { t: 'voice'; v: VoiceMsg }): void;
 
   protected receiveChat(raw: unknown) {
     const text = cleanChat(raw);
@@ -170,7 +179,7 @@ abstract class OnlineSession2 extends GameStore<GameState, Snap2> {
   sendChat(raw: string) {
     const text = cleanChat(raw);
     if (!text || !this.snap.oppConnected || !this.maySend()) return false;
-    this.transmitChat(text);
+    this.transmit({ t: 'chat', text });
     this.set({ chat: addChat(this.snap.chat, true, text) });
     return true;
   }
@@ -208,6 +217,7 @@ export class HostSession2 extends OnlineSession2 implements Session2 {
     };
     room.onLeave = (id) => {
       if (id !== this.guest) return;
+      this.voice.drop();
       if (this.full) {
         this.set({ oppConnected: false });
         if (matched && !this.full.result) {
@@ -227,8 +237,8 @@ export class HostSession2 extends OnlineSession2 implements Session2 {
     if (this.guest) this.room.send(this.guest, msg);
   }
 
-  protected transmitChat(text: string) {
-    this.send({ t: 'chat', text });
+  protected transmit(m: HostMsg) {
+    this.send(m);
   }
 
   private onGuest(id: string, m: GuestMsg) {
@@ -257,6 +267,9 @@ export class HostSession2 extends OnlineSession2 implements Session2 {
       }
       case 'chat':
         this.receiveChat(m.text);
+        break;
+      case 'voice':
+        this.voice.receive(m.v);
         break;
       case 'draw-offer':
         if (this.full && !this.full.result) this.set({ drawOffer: 'received' });
@@ -346,6 +359,7 @@ export class HostSession2 extends OnlineSession2 implements Session2 {
   }
 
   leave() {
+    this.voice.leave();
     this.room.close();
   }
 }
@@ -359,6 +373,7 @@ export class GuestSession2 extends OnlineSession2 implements Session2 {
     super({ ...base(settings), kind: 'online', me: 'b', phase: 'setup', code, role: 'guest', oppName: hostName, matched });
     room.onMessage = (raw) => this.onHost(raw as HostMsg);
     room.onClose = () => {
+      this.voice.drop();
       const { state } = this.snap;
       const won = matched && state && !state.result;
       this.set({
@@ -368,8 +383,8 @@ export class GuestSession2 extends OnlineSession2 implements Session2 {
     };
   }
 
-  protected transmitChat(text: string) {
-    this.room.send({ t: 'chat', text } satisfies GuestMsg);
+  protected transmit(m: GuestMsg) {
+    this.room.send(m);
   }
 
   private onHost(m: HostMsg) {
@@ -402,6 +417,9 @@ export class GuestSession2 extends OnlineSession2 implements Session2 {
         break;
       case 'chat':
         this.receiveChat(m.text);
+        break;
+      case 'voice':
+        this.voice.receive(m.v);
         break;
       case 'draw-offer':
         this.set({ drawOffer: 'received' });
@@ -450,6 +468,7 @@ export class GuestSession2 extends OnlineSession2 implements Session2 {
   }
 
   leave() {
+    this.voice.leave();
     this.room.close();
   }
 }

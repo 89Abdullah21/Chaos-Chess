@@ -161,3 +161,28 @@ export const SmileIcon = ({ size, ...p }: P) => (
     <path d="M8.5 14.2a4.2 4.2 0 0 0 7 0M9 9.5v.5M15 9.5v.5" />
   </svg>
 );
+
+export const PhoneIcon = ({ size, ...p }: P) => (
+  <svg {...base(size)} {...p}>
+    <path d="M6 3.5h3l1.7 4.4-2.1 1.7a12 12 0 0 0 5.8 5.8l1.7-2.1 4.4 1.7v3a2.5 2.5 0 0 1-2.7 2.5C10.4 19.9 4.1 13.6 3.5 6.200A2.5 2.5 0 0 1 6 3.500Z" />
+  </svg>
+);
+
+export const HangUpIcon = ({ size, ...p }: P) => (
+  <svg {...base(size)} {...p}>
+    <path d="M2.5 14.500c0-3 4.3-5.5 9.5-5.500s9.5 2.5 9.5 5.500v1.700l-5.3-1v-2.700a14 14 0 0 0-8.4 0v2.700l-5.3 1Z" />
+  </svg>
+);
+
+export const MicIcon = ({ size, ...p }: P) => (
+  <svg {...base(size)} {...p}>
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5.5 11.500a6.5 6.5 0 0 0 13 0M12 18v3" />
+  </svg>
+);
+
+export const MicOffIcon = ({ size, ...p }: P) => (
+  <svg {...base(size)} {...p}>
+    <path d="M9 9.500V6a3 3 0 0 1 6 0v5M14 13.600a3 3 0 0 1-5-2.100M5.5 11.500a6.5 6.5 0 0 0 10.6 5M18.5 11.500a6.5 6.5 0 0 1-.5 2.500M12 18v3M4 4l16 16" />
+  </svg>
+);

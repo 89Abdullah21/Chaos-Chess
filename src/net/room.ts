@@ -1,4 +1,5 @@
 import Peer, { type DataConnection, type PeerOptions } from 'peerjs';
+import { ICE } from './ice';
 import { RelayGuest, RelayHost, relaySupported, type RelayLink } from './relay';
 
 /**
@@ -35,8 +36,6 @@ export function parseCodeInput(s: string): string {
  * at build time to use your own PeerJS server instead.
  */
 const env = import.meta.env;
-// PeerJS's built-in TURN servers no longer exist, so list working STUN servers only.
-const ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] };
 const SERVER: PeerOptions = env.VITE_PEER_HOST
   ? {
       config: ICE,

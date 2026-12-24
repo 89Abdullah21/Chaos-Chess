@@ -11,6 +11,7 @@ import { Game4 } from './Game4';
 import { CheckIcon } from './icons';
 import { RULES } from './HowToPlay';
 import { Setup } from './Setup';
+import { VoiceBar } from './Voice';
 
 /* ------------------------------------------------------------------ */
 /* Room code display                                                   */
@@ -142,6 +143,9 @@ export function Play2({
     if (snap.phase === 'setup' && !needsSetup) session.submitSetup({ secretQueenId: null, agentTargetId: null, mines: [] });
   }, [snap.phase, needsSetup, session]);
 
+  // A call carries on while both players choose their secrets for a rematch.
+  const voiceBar = session.voice && <VoiceBar voice={session.voice} name={snap.oppName ?? 'Opponent'} />;
+
   if (snap.matched && !snap.oppConnected && snap.phase !== 'game') {
     return (
       <div className="handoff menu-theme">
@@ -174,6 +178,7 @@ export function Play2({
         settings={s}
         players={[snap.me!]}
         handoff={false}
+        banner={voiceBar}
         onCancel={onMenu}
         onDone={(c) => session.submitSetup(c[snap.me!] as SetupChoice)}
       />
@@ -186,6 +191,7 @@ export function Play2({
         body={snap.oppConnected ? 'Your secrets are locked in. The game starts when they finish choosing theirs.' : 'Share the code again to invite someone else.'}
         onLeave={onMenu}
       >
+        {voiceBar}
         {!snap.oppConnected && snap.code && <RoomCode code={snap.code} />}
       </Waiting>
     );

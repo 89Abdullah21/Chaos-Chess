@@ -94,7 +94,7 @@ export function Chat({
       </div>
       {(muted || slow || !connected) && (
         <p className="muted small center" role="status">
-          {!connected ? `${name} is no longer connected.` : slow ? 'You’re sending messages too quickly. Wait a moment.' : `You won’t see new messages from ${name}.`}
+          {!connected ? `${name} is no longer connected.` : slow ? 'You’re sending messages too quickly. Wait a moment.' : `You won’t get messages or calls from ${name}.`}
         </p>
       )}
       {picker && (

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { colorName, initialBoard, mineRanks, other, rankOf, sqName } from '../engine/engine';
 import type { Color, Settings, SetupChoice } from '../engine/types';
 import { Board, type Badge } from './Board';
@@ -15,6 +15,7 @@ export function Setup({
   handoff: useHandoff = true,
   onDone,
   onCancel,
+  banner,
 }: {
   settings: Settings;
   /** Who sets up on this screen, in order. */
@@ -23,6 +24,8 @@ export function Setup({
   handoff?: boolean;
   onDone: (setup: Record<Color, SetupChoice>) => void;
   onCancel: () => void;
+  /** Shown above the instructions, such as a call in progress. */
+  banner?: ReactNode;
 }) {
   const board = useMemo(() => initialBoard(settings), [settings]);
   const steps = useMemo(() => {
@@ -190,6 +193,8 @@ export function Setup({
             ))}
           </div>
         </div>
+
+        {banner}
 
         <div className="panel-body">
           <div className="card step-card">

@@ -121,6 +121,9 @@ The free public PeerJS server can be unreliable on some networks. To use your ow
 | `VITE_PEER_PORT` | `443` |
 | `VITE_PEER_PATH` | `/` |
 | `VITE_PEER_SECURE` | `true` |
+| `VITE_TURN_URL` | `turn:turn.example.com:3478` (optional; lets voice calls work on strict networks) |
+| `VITE_TURN_USERNAME` | `user` |
+| `VITE_TURN_CREDENTIAL` | `password` (visible to players, so use a limited one) |
 | `VITE_RELAY_URLS` | `wss://mqtt.example.com/mqtt` (comma-separated MQTT brokers for the relay) |
 
 </details>

@@ -43,6 +43,7 @@ import { PieceGlyph } from './PieceGlyph';
 import { cues2 } from './cues';
 import { play, setSoundOn, useGameSounds, useSoundOn } from './sound';
 import { Chat } from './Chat';
+import { CallButton, VoiceBar } from './Voice';
 import { MoveTable, ReplayBar, useReplay } from './Replay';
 import { moveNumberAt, rows2 } from './moveRows';
 
@@ -130,6 +131,9 @@ export function Game2({
     setChatOpen(true);
     setToasts((all) => all.filter((x) => x.kind !== 'chat'));
   };
+
+  const resultsOpen = over && overOpen && !dialog && !snap.privateMsg;
+  const voiceBar = session.voice && <VoiceBar voice={session.voice} name={snap.oppName ?? 'Opponent'} />;
 
   const live = replay.live;
   const shown = live ? state : positions[replay.index];
@@ -345,7 +349,10 @@ export function Game2({
           <span className="muted small">
             {snap.kind === 'online' && !snap.matched ? `Room ${snap.code} · ` : snap.kind !== 'local' ? `vs ${oppLabel} · ` : ''}Move {fullMove(state)}
           </span>
+          {session.voice && <CallButton voice={session.voice} disabled={!snap.oppConnected} />}
         </div>
+
+        {!resultsOpen && voiceBar}
 
         <div className={`panel-body${chatOpen ? ' chat-open' : ''}`}>
           <div className={`card turn-card${!over && !local && turn === me ? ' my-turn' : ''}`}>
@@ -674,7 +681,7 @@ export function Game2({
 
       {dialog?.kind === 'help' && <HowToPlay onClose={() => setDialog(null)} />}
 
-      {over && overOpen && !dialog && !snap.privateMsg && (
+      {resultsOpen && (
         <Modal onClose={() => setOverOpen(false)} wide>
           <span className="eyebrow results">Game over · move {fullMove(state)}</span>
           <h2 className="result-title">{resultTitle(state, snap.me)}</h2>
@@ -708,6 +715,7 @@ export function Game2({
                   : `${oppLabel} wants a rematch!`}
             </p>
           )}
+          {voiceBar}
           <div className="modal-actions">
             <button className="btn ghost" onClick={() => setOverOpen(false)}>Review game</button>
             {chatting && (
