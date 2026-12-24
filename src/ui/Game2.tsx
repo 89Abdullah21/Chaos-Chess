@@ -299,153 +299,158 @@ export function Game2({
 
       <aside className="panel">
         <div className="panel-head">
-          <span className="brand">Chaos Chess</span>
+          <button className="btn" onClick={() => (over ? onMenu() : setDialog({ kind: 'menu' }))}>
+            <HomeIcon size={17} /> Home
+          </button>
           <span className="muted small">
             {snap.kind === 'online' && !snap.matched ? `Room ${snap.code} · ` : snap.kind !== 'local' ? `vs ${oppLabel} · ` : ''}Move {fullMove(state)}
           </span>
         </div>
 
-        <div className={`card turn-card${!over && !local && turn === me ? ' my-turn' : ''}`}>
-          <span className={`turn-dot dot-${turn}${snap.thinking ? ' pulse' : ''}`} />
-          <div className="grow">
-            <div className="turn-title">{turnTitle}</div>
-            <div className="muted small">{turnSub}</div>
-          </div>
-          {check && <span className="pill danger">Check</span>}
-        </div>
-
-        {settings.shrink && (
-          <div className={`card collapse-card${warning ? ' warn' : ''}`}>
-            <div className="row between">
-              <span className="label">
-                <CollapseIcon size={16} /> Board {size}×{size}
-              </span>
-              <span className={`small ${warning ? 'warn-text' : 'muted'}`}>
-                {over
-                  ? ''
-                  : collapseMoves === null
-                    ? 'Final size'
-                    : warning
-                      ? `Collapsing in ${collapseMoves} move${collapseMoves > 1 ? 's' : ''}!`
-                      : `Collapses in ${collapseMoves} moves`}
-              </span>
+        <div className="panel-body">
+          <div className={`card turn-card${!over && !local && turn === me ? ' my-turn' : ''}`}>
+            <span className={`turn-dot dot-${turn}${snap.thinking ? ' pulse' : ''}`} />
+            <div className="grow">
+              <div className="turn-title">{turnTitle}</div>
+              <div className="muted small">{turnSub}</div>
             </div>
-            <div className="bar">
-              <span style={{ width: `${collapseProgress * 100}%` }} />
-            </div>
+            {check && <span className="pill danger">Check</span>}
           </div>
-        )}
 
-        {!over && anySecrets && (
-          <div className="card secrets-card">
-            <button
-              className={`btn secret-toggle${showSecrets ? ' on' : ''}`}
-              onClick={() => {
-                setShowSecrets((v) => !v);
-                setSelected(null);
-              }}
-            >
-              {showSecrets ? <EyeOffIcon size={17} /> : <EyeIcon size={17} />}
-              {showSecrets ? 'Hide my secrets' : 'Show my secrets'}
-            </button>
-            {showSecrets ? (
-              <ul className="secret-list">
-                {mySecrets.map((s) => (
-                  <li key={s.label}>
-                    <s.icon size={15} />
-                    <span className="muted">{s.label}</span>
-                    <span className="grow right">{s.value}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="muted small hint">
-                {local ? `Make sure only ${colorName(turn)} is looking.` : 'Your secrets are hidden.'}
-              </p>
-            )}
-
-            {(settings.sleeperAgent || settings.spyHunt) && (
-              <div className="action-row">
-                {settings.sleeperAgent && (
-                  <button
-                    className="btn action"
-                    disabled={!myTurn || avail !== 'ready' || accusing}
-                    onClick={() => setDialog({ kind: 'agent' })}
-                  >
-                    {avail === 'locked' ? <LockIcon size={16} /> : <AgentIcon size={16} />}
-                    <span className="action-text">
-                      <span>Wake agent</span>
-                      <span className="small muted">
-                        {avail === 'locked'
-                          ? `From move ${AGENT_UNLOCK_MOVE}`
-                          : avail === 'used'
-                            ? state.agents[me].status === 'active'
-                              ? 'Already active'
-                              : 'Caught by spy hunt'
-                            : 'Uses your turn'}
-                      </span>
-                    </span>
-                  </button>
-                )}
-                {settings.spyHunt && (
-                  <button
-                    className={`btn action${accusing ? ' on' : ''}`}
-                    disabled={!myTurn || (!accusing && !canAccuse(state, me))}
-                    onClick={() => {
-                      setAccusing((v) => !v);
-                      setSelected(null);
-                    }}
-                  >
-                    <SearchIcon size={16} />
-                    <span className="action-text">
-                      <span>{accusing ? 'Cancel hunt' : 'Spy hunt'}</span>
-                      <span className="small muted">
-                        {state.accused[me] ? 'Used' : check ? 'Not while in check' : '1 use · your turn'}
-                      </span>
-                    </span>
-                  </button>
-                )}
+          {settings.shrink && (
+            <div className={`card collapse-card${warning ? ' warn' : ''}`}>
+              <div className="row between">
+                <span className="label">
+                  <CollapseIcon size={16} /> Board {size}×{size}
+                </span>
+                <span className={`small ${warning ? 'warn-text' : 'muted'}`}>
+                  {over
+                    ? ''
+                    : collapseMoves === null
+                      ? 'Final size'
+                      : warning
+                        ? `Collapsing in ${collapseMoves} move${collapseMoves > 1 ? 's' : ''}!`
+                        : `Collapses in ${collapseMoves} moves`}
+                </span>
               </div>
-            )}
-            {snap.notice && <p className="notice small">{snap.notice}</p>}
-          </div>
-        )}
-
-        <div className="card captures">
-          {(['w', 'b'] as Color[]).map((c) => (
-            <div className="capture-row" key={c}>
-              <span className={`turn-dot dot-${c} sm`} />
-              <div className="capture-glyphs">
-                {state.captured[c].length === 0 && <span className="muted small">No captures</span>}
-                {state.captured[c].map((p, i) => (
-                  <PieceGlyph key={i} kind={p.kind} color={p.color} className="mini" />
-                ))}
-              </div>
-            </div>
-          ))}
-          {state.voided.length > 0 && (
-            <div className="capture-row">
-              <CollapseIcon size={14} className="muted" />
-              <div className="capture-glyphs">
-                {state.voided.map((p, i) => (
-                  <PieceGlyph key={i} kind={p.kind} color={p.color} className="mini" />
-                ))}
+              <div className="bar">
+                <span style={{ width: `${collapseProgress * 100}%` }} />
               </div>
             </div>
           )}
-        </div>
 
-        <div className="card log-card">
-          <div className="log" ref={logRef}>
-            {state.log.length === 0 && <span className="muted small">Moves will appear here.</span>}
-            {state.log.map((e, i) => (
-              <div key={i} className={`log-entry${e.special ? ' special' : ''}`}>
-                <span className="log-num">{Math.floor(e.ply / 2) + 1}.</span>
-                <span className={`turn-dot dot-${e.color} xs`} />
-                <span>{e.text}</span>
+          {!over && anySecrets && (
+            <div className="card secrets-card">
+              <button
+                className={`btn secret-toggle${showSecrets ? ' on' : ''}`}
+                onClick={() => {
+                  setShowSecrets((v) => !v);
+                  setSelected(null);
+                }}
+              >
+                {showSecrets ? <EyeOffIcon size={17} /> : <EyeIcon size={17} />}
+                {showSecrets ? 'Hide my secrets' : 'Show my secrets'}
+              </button>
+              {showSecrets ? (
+                <ul className="secret-list">
+                  {mySecrets.map((s) => (
+                    <li key={s.label}>
+                      <s.icon size={15} />
+                      <span className="muted">{s.label}</span>
+                      <span className="grow right">{s.value}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted small hint">
+                  {local ? `Make sure only ${colorName(turn)} is looking.` : 'Your secrets are hidden.'}
+                </p>
+              )}
+
+              {(settings.sleeperAgent || settings.spyHunt) && (
+                <div className="action-row">
+                  {settings.sleeperAgent && (
+                    <button
+                      className="btn action"
+                      disabled={!myTurn || avail !== 'ready' || accusing}
+                      onClick={() => setDialog({ kind: 'agent' })}
+                    >
+                      {avail === 'locked' ? <LockIcon size={16} /> : <AgentIcon size={16} />}
+                      <span className="action-text">
+                        <span>Wake agent</span>
+                        <span className="small muted">
+                          {avail === 'locked'
+                            ? `From move ${AGENT_UNLOCK_MOVE}`
+                            : avail === 'used'
+                              ? state.agents[me].status === 'active'
+                                ? 'Already active'
+                                : 'Caught by spy hunt'
+                              : 'Uses your turn'}
+                        </span>
+                      </span>
+                    </button>
+                  )}
+                  {settings.spyHunt && (
+                    <button
+                      className={`btn action${accusing ? ' on' : ''}`}
+                      disabled={!myTurn || (!accusing && !canAccuse(state, me))}
+                      onClick={() => {
+                        setAccusing((v) => !v);
+                        setSelected(null);
+                      }}
+                    >
+                      <SearchIcon size={16} />
+                      <span className="action-text">
+                        <span>{accusing ? 'Cancel hunt' : 'Spy hunt'}</span>
+                        <span className="small muted">
+                          {state.accused[me] ? 'Used' : check ? 'Not while in check' : '1 use · your turn'}
+                        </span>
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+              {snap.notice && <p className="notice small">{snap.notice}</p>}
+            </div>
+          )}
+
+          <div className="card captures">
+            {(['w', 'b'] as Color[]).map((c) => (
+              <div className="capture-row" key={c}>
+                <span className={`turn-dot dot-${c} sm`} />
+                <div className="capture-glyphs">
+                  {state.captured[c].length === 0 && <span className="muted small">No captures</span>}
+                  {state.captured[c].map((p, i) => (
+                    <PieceGlyph key={i} kind={p.kind} color={p.color} className="mini" />
+                  ))}
+                </div>
               </div>
             ))}
+            {state.voided.length > 0 && (
+              <div className="capture-row">
+                <CollapseIcon size={14} className="muted" />
+                <div className="capture-glyphs">
+                  {state.voided.map((p, i) => (
+                    <PieceGlyph key={i} kind={p.kind} color={p.color} className="mini" />
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
+
+          <div className="card log-card">
+            <div className="log" ref={logRef}>
+              {state.log.length === 0 && <span className="muted small">Moves will appear here.</span>}
+              {state.log.map((e, i) => (
+                <div key={i} className={`log-entry${e.special ? ' special' : ''}`}>
+                  <span className="log-num">{Math.floor(e.ply / 2) + 1}.</span>
+                  <span className={`turn-dot dot-${e.color} xs`} />
+                  <span>{e.text}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
         </div>
 
         <div className="toolbar">
@@ -476,8 +481,8 @@ export function Game2({
                   ½
                 </button>
               )}
-              <button className="icon-btn" title="Resign" onClick={() => setDialog({ kind: 'resign' })}>
-                <FlagIcon />
+              <button className="btn" onClick={() => setDialog({ kind: 'resign' })}>
+                <FlagIcon size={16} /> Resign
               </button>
             </>
           ) : (
@@ -485,9 +490,6 @@ export function Game2({
               Results
             </button>
           )}
-          <button className="icon-btn" title="Main menu" onClick={() => (over ? onMenu() : setDialog({ kind: 'menu' }))}>
-            <HomeIcon />
-          </button>
         </div>
         {snap.drawOffer === 'sent' && !over && <p className="muted small center">Draw offered — waiting for an answer…</p>}
       </aside>

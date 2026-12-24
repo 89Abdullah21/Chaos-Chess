@@ -135,6 +135,8 @@ export function Play2({
   const s = snap.settings;
   const needsSetup = s.secretQueen || s.sleeperAgent || s.mines;
 
+  useEffect(() => void window.scrollTo(0, 0), [snap.phase]);
+
   // No secret rules: nothing to choose, so lock in straight away.
   useEffect(() => {
     if (snap.phase === 'setup' && !needsSetup) session.submitSetup({ secretQueenId: null, agentTargetId: null, mines: [] });
@@ -198,6 +200,7 @@ export function Play2({
 
 export function Play4({ session, onMenu, onRematch }: { session: Session4; onMenu: () => void; onRematch?: () => void }) {
   const snap = useStore(session);
+  useEffect(() => void window.scrollTo(0, 0), [snap.phase]);
   if (snap.phase === 'game' && snap.state) return <Game4 session={session} onMenu={onMenu} onRematch={onRematch} />;
 
   const host = snap.role === 'host';
@@ -205,7 +208,7 @@ export function Play4({ session, onMenu, onRematch }: { session: Session4; onMen
   return (
     <main className="menu narrow">
       <div className="screen-head">
-        <button className="btn ghost small" onClick={onMenu}>
+        <button className="btn" onClick={onMenu}>
           ← Leave
         </button>
         <h1>4-player room</h1>
@@ -251,14 +254,18 @@ export function Play4({ session, onMenu, onRematch }: { session: Session4; onMen
               ))}
             </div>
           )}
-          <button className="btn primary big wide" onClick={() => session.start?.()}>
-            Start game
-          </button>
         </div>
       ) : (
         <p className="muted center">
           You are {NAMES[snap.me!]}. Waiting for the host to start the game…
         </p>
+      )}
+      {host && (
+        <div className="start-bar">
+          <button className="btn primary big wide" onClick={() => session.start?.()}>
+            Start game
+          </button>
+        </div>
       )}
     </main>
   );

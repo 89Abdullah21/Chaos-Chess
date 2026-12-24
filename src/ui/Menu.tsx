@@ -202,7 +202,7 @@ export function ModeScreen({
   return (
     <main className="menu">
       <div className="screen-head">
-        <button className="btn ghost small" onClick={onBack}>
+        <button className="btn" onClick={onBack}>
           ← Back
         </button>
         <h1>{two ? '2 players' : '4 players'}</h1>
@@ -286,17 +286,17 @@ export function ModeScreen({
             <FourPlayerRules />
           </section>
         )}
+      </div>
 
-        <div className="start-bar">
-          {error && (
-            <p className="error small" role="alert">
-              {error}
-            </p>
-          )}
-          <button className="btn primary big wide" disabled={busy} onClick={start}>
-            {kind === 'match' ? 'Find opponent' : kind === 'online' ? (busy ? 'Creating room…' : 'Create room') : 'Start game'}
-          </button>
-        </div>
+      <div className="start-bar">
+        {error && (
+          <p className="error small" role="alert">
+            {error}
+          </p>
+        )}
+        <button className="btn primary big wide" disabled={busy} onClick={start}>
+          {kind === 'match' ? 'Find opponent' : kind === 'online' ? (busy ? 'Creating room…' : 'Create room') : 'Start game'}
+        </button>
       </div>
     </main>
   );

@@ -78,6 +78,9 @@ export default function App() {
   };
   const displayName = name.trim() || 'Player';
 
+  // Every screen opens at the top, however far the last one was scrolled.
+  useEffect(() => void window.scrollTo(0, 0), [screen.s]);
+
   const show = (next: Screen) => {
     if ('session' in next) sessionRef.current = next.session;
     setScreen(next);

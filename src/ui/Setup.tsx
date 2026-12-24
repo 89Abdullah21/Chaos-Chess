@@ -180,6 +180,9 @@ export function Setup({
       </div>
       <aside className="panel">
         <div className="panel-head">
+          <button className="btn" onClick={() => (stepIdx > 0 ? setStepIdx(stepIdx - 1) : onCancel())}>
+            {stepIdx > 0 ? '← Back' : '← Leave'}
+          </button>
           <span className="eyebrow">Secret setup — {colorName(color)}</span>
           <div className="stepper">
             {steps.map((s, i) => (
@@ -188,31 +191,23 @@ export function Setup({
           </div>
         </div>
 
-        <div className="card step-card">
-          <div className="step-icon">
-            <cur.icon size={22} />
+        <div className="panel-body">
+          <div className="card step-card">
+            <div className="step-icon">
+              <cur.icon size={22} />
+            </div>
+            <h3>{cur.title}</h3>
+            <p className="muted">{cur.body}</p>
+            <div className={`chosen${stepDone ? ' ok' : ''}`}>{cur.chosen}</div>
+            <button className="btn ghost small" onClick={randomize}>
+              <ShuffleIcon size={15} /> Pick for me
+            </button>
           </div>
-          <h3>{cur.title}</h3>
-          <p className="muted">{cur.body}</p>
-          <div className={`chosen${stepDone ? ' ok' : ''}`}>{cur.chosen}</div>
-          <button className="btn ghost small" onClick={randomize}>
-            <ShuffleIcon size={15} /> Pick for me
-          </button>
+
         </div>
 
-        <div className="panel-spacer" />
-
-        <div className="row">
-          {stepIdx > 0 || useHandoff ? (
-            <button className="btn ghost" onClick={() => setStepIdx(stepIdx - 1)} disabled={!stepIdx}>
-              Back
-            </button>
-          ) : (
-            <button className="btn ghost" onClick={onCancel}>
-              Leave
-            </button>
-          )}
-          <button className="btn primary grow" onClick={next} disabled={!stepDone}>
+        <div className="panel-actions">
+          <button className="btn primary big wide" onClick={next} disabled={!stepDone}>
             {stepIdx < steps.length - 1 ? 'Next' : !lastPlayer ? 'Lock in & pass' : 'Lock in & start'}
           </button>
         </div>

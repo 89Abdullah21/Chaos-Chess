@@ -158,54 +158,59 @@ export function Game4({
 
       <aside className="panel">
         <div className="panel-head">
-          <span className="brand">Chaos Chess · 4 players</span>
+          <button className="btn" onClick={() => (over ? onMenu() : setDialog('menu'))}>
+            <HomeIcon size={17} /> Home
+          </button>
           <span className="muted small">
             {snap.kind === 'online' ? `Room ${snap.code}` : snap.kind === 'ai' ? `vs Computer (${LEVEL_LABEL[snap.level]})` : 'Same screen'}
           </span>
         </div>
 
-        <div className={`card turn-card${canAct && !local ? ' my-turn' : ''}`}>
-          <span className={`turn-dot dot4-${turn}${snap.thinking ? ' pulse' : ''}`} />
-          <div className="grow">
-            <div className="turn-title">{title}</div>
-            <div className="muted small">
-              {over ? state.result!.reason : myColor ? `You play ${NAMES[myColor]}` : 'Pass the device each turn'}
+        <div className="panel-body">
+          <div className={`card turn-card${canAct && !local ? ' my-turn' : ''}`}>
+            <span className={`turn-dot dot4-${turn}${snap.thinking ? ' pulse' : ''}`} />
+            <div className="grow">
+              <div className="turn-title">{title}</div>
+              <div className="muted small">
+                {over ? state.result!.reason : myColor ? `You play ${NAMES[myColor]}` : 'Pass the device each turn'}
+              </div>
+            </div>
+            {!over && inCheck4(state, turn) && <span className="pill danger">Check</span>}
+          </div>
+
+          <div className="card players">
+            {ORDER.map((c) => {
+              const seat = snap.seats.find((s) => s.color === c);
+              const st = statusOf(c);
+              return (
+                <div key={c} className={`player-row${c === turn && !over ? ' active' : ''}${!state.alive[c] ? ' out' : ''}`}>
+                  <span className={`turn-dot dot4-${c}`} />
+                  <span className="grow">
+                    <span className="player-name">
+                      {seat?.name ?? NAMES[c]}
+                      {c === myColor && snap.kind === 'online' ? ' (you)' : ''}
+                    </span>
+                    <span className="muted small"> · {NAMES[c]}</span>
+                  </span>
+                  {st && <span className={`player-status${st === 'In check' ? ' danger' : ''}`}>{st}</span>}
+                  <span className="player-score" title="Points captured">{score(c)}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="card log-card">
+            <div className="log" ref={logRef}>
+              {state.log.length === 0 && <span className="muted small">Moves will appear here.</span>}
+              {state.log.map((e, i) => (
+                <div key={i} className={`log-entry${e.special ? ' special' : ''}`}>
+                  <span className={`turn-dot dot4-${e.color} xs`} />
+                  <span>{e.text}</span>
+                </div>
+              ))}
             </div>
           </div>
-          {!over && inCheck4(state, turn) && <span className="pill danger">Check</span>}
-        </div>
 
-        <div className="card players">
-          {ORDER.map((c) => {
-            const seat = snap.seats.find((s) => s.color === c);
-            const st = statusOf(c);
-            return (
-              <div key={c} className={`player-row${c === turn && !over ? ' active' : ''}${!state.alive[c] ? ' out' : ''}`}>
-                <span className={`turn-dot dot4-${c}`} />
-                <span className="grow">
-                  <span className="player-name">
-                    {seat?.name ?? NAMES[c]}
-                    {c === myColor && snap.kind === 'online' ? ' (you)' : ''}
-                  </span>
-                  <span className="muted small"> · {NAMES[c]}</span>
-                </span>
-                {st && <span className={`player-status${st === 'In check' ? ' danger' : ''}`}>{st}</span>}
-                <span className="player-score" title="Points captured">{score(c)}</span>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="card log-card">
-          <div className="log" ref={logRef}>
-            {state.log.length === 0 && <span className="muted small">Moves will appear here.</span>}
-            {state.log.map((e, i) => (
-              <div key={i} className={`log-entry${e.special ? ' special' : ''}`}>
-                <span className={`turn-dot dot4-${e.color} xs`} />
-                <span>{e.text}</span>
-              </div>
-            ))}
-          </div>
         </div>
 
         <div className="toolbar">
@@ -229,17 +234,14 @@ export function Game4({
           </button>
           <div className="grow" />
           {!over && !amOut ? (
-            <button className="icon-btn" title="Resign" onClick={() => setDialog('resign')}>
-              <FlagIcon />
+            <button className="btn" onClick={() => setDialog('resign')}>
+              <FlagIcon size={16} /> Resign
             </button>
           ) : over ? (
             <button className="btn primary small" onClick={() => setOverOpen(true)}>
               Results
             </button>
           ) : null}
-          <button className="icon-btn" title="Main menu" onClick={() => (over ? onMenu() : setDialog('menu'))}>
-            <HomeIcon />
-          </button>
         </div>
       </aside>
 
