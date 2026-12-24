@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { aiSetup } from './ai/ai2';
 import type { Level } from './ai/client';
 import { DEFAULT_SETTINGS, dealSettings } from './engine/engine';
@@ -6,16 +6,18 @@ import type { Color, Settings, SetupChoice } from './engine/types';
 import type { GameMode } from './net/protocol';
 import { HostRoom, normalizeCode } from './net/room';
 import { joinByCode } from './session/join';
+import { findOpponent, type MatchStatus } from './session/match';
 import { HostSession2, LocalSession2, type Session2 } from './session/session2';
 import { HostSession4, LocalSession4, type Session4 } from './session/session4';
 import { Home, ModeScreen, type OpponentPick, type StartChoice } from './ui/Menu';
-import { Play2, Play4 } from './ui/Rooms';
+import { Matching, Play2, Play4 } from './ui/Rooms';
 import { Setup } from './ui/Setup';
 
 type Screen =
   | { s: 'home' }
   | { s: 'mode'; mode: GameMode }
   | { s: 'setup2'; level: Level | null; settings: Settings }
+  | { s: 'matching'; status: MatchStatus; settings: Settings }
   | { s: 'play2'; session: Session2; again?: () => void }
   | { s: 'play4'; session: Session4; again?: () => void };
 
@@ -58,6 +60,9 @@ export default function App() {
   const [initialCode] = useState(inviteCode);
   const sessionRef = useRef<{ leave(): void } | null>(null);
 
+  const stopSearch = useRef<() => void>(() => {});
+  useEffect(() => () => stopSearch.current(), []);
+
   const updateSettings = (s: Settings) => {
     setSettings(s);
     save(SETTINGS_KEY, s);
@@ -74,6 +79,7 @@ export default function App() {
   };
 
   const goHome = () => {
+    stopSearch.current();
     sessionRef.current?.leave();
     sessionRef.current = null;
     setError(null);
@@ -104,10 +110,26 @@ export default function App() {
     show({ s: 'play4', session, again: () => startLocal4(level) });
   };
 
+  /* ---------------- matchmaking ---------------- */
+
+  const findMatch = () => {
+    stopSearch.current();
+    sessionRef.current?.leave();
+    sessionRef.current = null;
+    show({ s: 'matching', status: 'seeking', settings });
+    stopSearch.current = findOpponent(
+      settings,
+      displayName,
+      (status) => setScreen((cur) => (cur.s === 'matching' ? { ...cur, status } : cur)),
+      (session) => show({ s: 'play2', session }),
+    );
+  };
+
   /* ---------------- start / join ---------------- */
 
   const start = async (mode: GameMode, c: StartChoice) => {
     setError(null);
+    if (c.kind === 'match') return findMatch();
     if (c.kind === 'online') {
       setBusy(true);
       try {
@@ -183,8 +205,24 @@ export default function App() {
           onDone={(c) => startLocal2(screen.level, screen.settings, c)}
         />
       )}
+      {screen.s === 'matching' && (
+        <Matching
+          settings={screen.settings}
+          status={screen.status}
+          onCancel={() => {
+            stopSearch.current();
+            setScreen({ s: 'mode', mode: '2p' });
+          }}
+        />
+      )}
       {screen.s === 'play2' && (
-        <Play2 key={sessionKey(screen.session)} session={screen.session} onMenu={goHome} onRematch={screen.again} />
+        <Play2
+          key={sessionKey(screen.session)}
+          session={screen.session}
+          onMenu={goHome}
+          onRematch={screen.again}
+          onNewOpponent={findMatch}
+        />
       )}
       {screen.s === 'play4' && (
         <Play4 key={sessionKey(screen.session)} session={screen.session} onMenu={goHome} onRematch={screen.again} />

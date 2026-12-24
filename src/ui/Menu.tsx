@@ -8,7 +8,7 @@ import type { GameMode } from '../net/protocol';
 import { Board } from './Board';
 import { Board4 } from './Board4';
 import { FourPlayerRules, HowToPlay, RULES } from './HowToPlay';
-import { ComputerIcon, GlobeIcon, ScreenIcon } from './icons';
+import { ComputerIcon, GlobeIcon, PeopleIcon, ScreenIcon } from './icons';
 
 const LEVELS: Level[] = ['easy', 'medium', 'hard'];
 
@@ -135,6 +135,8 @@ export function NameField({ name, onName }: { name: string; onName: (n: string) 
 export type StartChoice =
   | { kind: 'ai'; level: Level }
   | { kind: 'local' }
+  /** A stranger looking for the same rules (2 players only). */
+  | { kind: 'match' }
   | { kind: 'online' };
 
 /** What is currently selected on the mode screen. Kept by the app so it survives going back. */
@@ -169,6 +171,8 @@ export function ModeScreen({
   onName: (n: string) => void;
 }) {
   const two = mode === '2p';
+  // Matchmaking is for two players; the choice may linger from that screen.
+  const kind = !two && pick.kind === 'match' ? 'online' : pick.kind;
   const opponents = [
     {
       kind: 'ai',
@@ -176,6 +180,9 @@ export function ModeScreen({
       title: 'Computer',
       sub: two ? 'You play White' : 'You play Red against three computers',
     },
+    ...(two
+      ? [{ kind: 'match', icon: PeopleIcon, title: 'Random opponent', sub: 'Meet a player online who picked the same rules' } as const]
+      : []),
     {
       kind: 'online',
       icon: GlobeIcon,
@@ -190,7 +197,7 @@ export function ModeScreen({
     },
   ] as const;
 
-  const start = () => onStart(pick.kind === 'ai' ? { kind: 'ai', level: pick.level } : { kind: pick.kind });
+  const start = () => onStart(kind === 'ai' ? { kind, level: pick.level } : { kind });
 
   return (
     <main className="menu">
@@ -232,8 +239,8 @@ export function ModeScreen({
             {opponents.map((o) => (
               <button
                 key={o.kind}
-                className={`opponent${pick.kind === o.kind ? ' active' : ''}`}
-                aria-pressed={pick.kind === o.kind}
+                className={`opponent${kind === o.kind ? ' active' : ''}`}
+                aria-pressed={kind === o.kind}
                 disabled={busy}
                 onClick={() => onPick({ ...pick, kind: o.kind })}
               >
@@ -246,7 +253,7 @@ export function ModeScreen({
               </button>
             ))}
           </div>
-          {pick.kind === 'ai' && (
+          {kind === 'ai' && (
             <div className="field">
               <span className="field-label">Difficulty</span>
               <div className="segmented fill">
@@ -263,9 +270,9 @@ export function ModeScreen({
               </div>
             </div>
           )}
-          {pick.kind === 'online' && (
+          {(kind === 'online' || kind === 'match') && (
             <div className="field">
-              <span className="field-label">Name your friends will see</span>
+              <span className="field-label">{kind === 'match' ? 'Name your opponent will see' : 'Name your friends will see'}</span>
               <NameField name={name} onName={onName} />
             </div>
           )}
@@ -287,7 +294,7 @@ export function ModeScreen({
             </p>
           )}
           <button className="btn primary big wide" disabled={busy} onClick={start}>
-            {pick.kind === 'online' ? (busy ? 'Creating room…' : 'Create room') : 'Start game'}
+            {kind === 'match' ? 'Find opponent' : kind === 'online' ? (busy ? 'Creating room…' : 'Create room') : 'Start game'}
           </button>
         </div>
       </div>

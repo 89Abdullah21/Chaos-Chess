@@ -126,3 +126,31 @@ describe('four-player rematch', () => {
     }
   });
 });
+
+describe('matched with a stranger', () => {
+  const start = () => {
+    const room = fakeRoom();
+    const host = new HostSession2(room.host, plain, 'Ann', true);
+    const { guest: link } = room.join('g');
+    const guest = new GuestSession2(link, plain, 'Ann', 'ABC234', true);
+    return { host, guest, link };
+  };
+
+  it.each(['host', 'guest'] as const)('gives the win to whoever stays (%s leaves)', (who) => {
+    const { host, guest } = start();
+    host.submitSetup(none);
+    guest.submitSetup(none);
+    const [quits, stays] = who === 'host' ? [host, guest] : [guest, host];
+    quits.leave();
+    expect(stays.getSnap().state?.result?.winner).toBe(who === 'host' ? 'b' : 'w');
+  });
+
+  it('ignores a forced draw and a malformed setup', () => {
+    const { host, link } = start();
+    link.send({ t: 'setup', choice: { mines: 'x' } });
+    host.submitSetup(none);
+    expect(host.getSnap().phase).toBe('game');
+    link.send({ t: 'action', action: { t: 'draw' } });
+    expect(host.getSnap().state?.result).toBeNull();
+  });
+});

@@ -31,6 +31,7 @@ That harmless pawn might be a queen. One of your own pawns might be working for 
 Play either mode your way:
 
 - 🤖 **Computer:** Beginner, Intermediate or Advanced
+- 🌍 **Random opponent:** (2 players) get matched with anyone online who picked the same rules
 - 🌐 **Friends online:** create a room and share its code
 - 🖥️ **Same screen:** pass one device around
 
@@ -104,6 +105,7 @@ flowchart LR
 - 🔁 **Works across networks.** If two browsers can't connect directly, the game switches to a relay through public MQTT servers. Messages are encrypted with a key made from the room code.
 - 🤫 **Secrets stay hidden.** In two-player games, the host's browser sends the guest only what they're allowed to see.
 - 🔄 **Rematch in the same room.** In two-player games, the rematch starts once both players agree. In four-player games, the host starts it and guests can ask for one.
+- 🌍 **Matchmaking without a server.** Players looking for a random opponent meet in a lobby on the same public MQTT servers. There is one lobby per combination of rules. Leaving a matched game counts as a loss.
 - 🤖 **Empty seats get filled.** In four-player rooms, computers take any free seats and replace players who drop out.
 
 <details>

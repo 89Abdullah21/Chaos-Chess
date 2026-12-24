@@ -1,13 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { LEVEL_LABEL, type Level } from '../ai/client';
-import type { SetupChoice } from '../engine/types';
+import type { Settings, SetupChoice } from '../engine/types';
 import { NAMES } from '../engine4/engine4';
 import type { Session2 } from '../session/session2';
+import type { MatchStatus } from '../session/match';
 import type { HostSession4, Session4 } from '../session/session4';
 import { useStore } from '../session/store';
 import { Game2 } from './Game2';
 import { Game4 } from './Game4';
 import { CheckIcon } from './icons';
+import { RULES } from './HowToPlay';
 import { Setup } from './Setup';
 
 /* ------------------------------------------------------------------ */
@@ -65,10 +67,70 @@ function Waiting({ title, body, children, onLeave }: { title: string; body: stri
 }
 
 /* ------------------------------------------------------------------ */
+/* Matchmaking                                                         */
+/* ------------------------------------------------------------------ */
+
+export function Matching({ settings, status, onCancel }: { settings: Settings; status: MatchStatus; onCancel: () => void }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const start = Date.now();
+    const t = setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const rules = [
+    settings.randomStart ? 'Random pieces' : 'Classic setup',
+    ...RULES.filter((r) => settings[r.key]).map((r) => (r.key === 'shrink' ? `${r.title} (${settings.shrinkEvery} moves)` : r.title)),
+  ];
+  const [title, body] = {
+    seeking: [
+      'Finding an opponent',
+      seconds < 30
+        ? 'Looking for a player who picked the same rules.'
+        : 'Nobody with these rules yet. Keep this page open, or cancel and try other rules.',
+    ],
+    connecting: ['Opponent found', 'Connecting you both…'],
+    offline: ['Can’t reach matchmaking', 'Check your internet connection. We’ll keep trying.'],
+  }[status];
+  return (
+    <div className="handoff menu-theme">
+      <div className="handoff-card wide">
+        <div className="spinner" aria-hidden />
+        <h2 role="status">{title}</h2>
+        <p className="muted">{body}</p>
+        <p className="match-time">
+          {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
+        </p>
+        <ul className="match-rules" aria-label="Your rules">
+          {rules.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+        <div className="handoff-actions">
+          <button className="btn ghost" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* 2 players: room → secret setup → game                               */
 /* ------------------------------------------------------------------ */
 
-export function Play2({ session, onMenu, onRematch }: { session: Session2; onMenu: () => void; onRematch?: () => void }) {
+export function Play2({
+  session,
+  onMenu,
+  onRematch,
+  onNewOpponent,
+}: {
+  session: Session2;
+  onMenu: () => void;
+  onRematch?: () => void;
+  /** Matched games only: look for someone else. */
+  onNewOpponent?: () => void;
+}) {
   const snap = useStore(session);
   const s = snap.settings;
   const needsSetup = s.secretQueen || s.sleeperAgent || s.mines;
@@ -78,6 +140,24 @@ export function Play2({ session, onMenu, onRematch }: { session: Session2; onMen
     if (snap.phase === 'setup' && !needsSetup) session.submitSetup({ secretQueenId: null, agentTargetId: null, mines: [] });
   }, [snap.phase, needsSetup, session]);
 
+  if (snap.matched && !snap.oppConnected && snap.phase !== 'game') {
+    return (
+      <div className="handoff menu-theme">
+        <div className="handoff-card">
+          <h2>Your opponent left</h2>
+          <p className="muted">They left before the game started.</p>
+          <div className="handoff-actions">
+            <button className="btn primary big" onClick={onNewOpponent}>
+              Find another opponent
+            </button>
+            <button className="btn ghost" onClick={onMenu}>
+              Main menu
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (snap.phase === 'waiting') {
     return (
       <Waiting title="Waiting for a friend" body="Share this code. When your friend enters it, the game begins." onLeave={onMenu}>
@@ -109,7 +189,7 @@ export function Play2({ session, onMenu, onRematch }: { session: Session2; onMen
     );
   }
   if (!snap.state) return null;
-  return <Game2 session={session} onMenu={onMenu} onRematch={onRematch} />;
+  return <Game2 session={session} onMenu={onMenu} onRematch={onRematch} onNewOpponent={onNewOpponent} />;
 }
 
 /* ------------------------------------------------------------------ */

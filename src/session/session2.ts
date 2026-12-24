@@ -26,6 +26,8 @@ export interface Snap2 {
   role: 'host' | 'guest' | null;
   oppName: string | null;
   oppConnected: boolean;
+  /** Paired with a stranger by matchmaking, rather than sharing a code with a friend. */
+  matched: boolean;
   oppReady: boolean;
 }
 
@@ -56,7 +58,18 @@ const base = (settings: Settings): Snap2 => ({
   role: null,
   oppName: null,
   oppConnected: true,
+  matched: false,
   oppReady: false,
+});
+
+/** In a matched game, whoever walks out loses. */
+export const OPPONENT_LEFT = 'Your opponent left the game';
+
+/** Strangers' messages can hold anything. */
+const cleanChoice = (c: Partial<SetupChoice> | null | undefined): SetupChoice => ({
+  secretQueenId: typeof c?.secretQueenId === 'string' ? c.secretQueenId : null,
+  agentTargetId: typeof c?.agentTargetId === 'string' ? c.agentTargetId : null,
+  mines: Array.isArray(c?.mines) ? c.mines.filter((x) => Number.isInteger(x)) : [],
 });
 
 /** Back to choosing secrets, with nothing left over from the last game. */
@@ -134,8 +147,8 @@ export class HostSession2 extends Store<Snap2> implements Session2 {
   private mine: SetupChoice | null = null;
   private theirs: SetupChoice | null = null;
 
-  constructor(private room: HostRoom, settings: Settings, private myName: string) {
-    super({ ...base(settings), kind: 'online', me: 'w', phase: 'waiting', code: room.code, role: 'host', oppConnected: false });
+  constructor(private room: HostRoom, settings: Settings, private myName: string, matched = false) {
+    super({ ...base(settings), kind: 'online', me: 'w', phase: 'waiting', code: room.code, role: 'host', oppConnected: false, matched });
     room.onJoin = (id) => {
       if (this.guest || this.full) {
         room.send(id, { t: 'full' } satisfies HostMsg);
@@ -150,6 +163,10 @@ export class HostSession2 extends Store<Snap2> implements Session2 {
       if (id !== this.guest) return;
       if (this.full) {
         this.set({ oppConnected: false });
+        if (matched && !this.full.result) {
+          this.full = { ...this.full, result: { winner: 'w', reason: OPPONENT_LEFT } };
+          this.publish();
+        }
         return;
       }
       this.guest = null;
@@ -171,12 +188,13 @@ export class HostSession2 extends Store<Snap2> implements Session2 {
         break;
       case 'setup':
         if (this.full) return;
-        this.theirs = m.choice;
+        this.theirs = cleanChoice(m.choice);
         this.set({ oppReady: true });
         this.maybeStart();
         break;
       case 'action': {
-        if (!this.full) return;
+        // A draw needs both players, so it is never a guest's own action.
+        if (!this.full || m.action?.t === 'draw') return;
         const out = reduce(this.full, 'b', m.action);
         if (out.private) this.send({ t: 'private', msg: out.private });
         if (out.notice) this.send({ t: 'notice', text: out.notice });
@@ -282,10 +300,17 @@ export class HostSession2 extends Store<Snap2> implements Session2 {
 /* ------------------------------------------------------------------ */
 
 export class GuestSession2 extends Store<Snap2> implements Session2 {
-  constructor(private room: GuestRoom, settings: Settings, hostName: string, code: string) {
-    super({ ...base(settings), kind: 'online', me: 'b', phase: 'setup', code, role: 'guest', oppName: hostName });
+  constructor(private room: GuestRoom, settings: Settings, hostName: string, code: string, matched = false) {
+    super({ ...base(settings), kind: 'online', me: 'b', phase: 'setup', code, role: 'guest', oppName: hostName, matched });
     room.onMessage = (raw) => this.onHost(raw as HostMsg);
-    room.onClose = () => this.set({ oppConnected: false });
+    room.onClose = () => {
+      const { state } = this.snap;
+      const won = matched && state && !state.result;
+      this.set({
+        oppConnected: false,
+        ...(won ? { state: { ...state, result: { winner: 'b', reason: OPPONENT_LEFT } }, drawOffer: 'none' } : {}),
+      });
+    };
   }
 
   private onHost(m: HostMsg) {

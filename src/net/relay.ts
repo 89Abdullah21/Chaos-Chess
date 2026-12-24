@@ -299,7 +299,7 @@ export class RelayLink {
 }
 
 /** Sends and receives encrypted frames on one topic, over every broker. */
-class Channel {
+export class Channel<F extends { f: string } = Frame> {
   private brokers: Broker[];
   private outQueue: Promise<void> = Promise.resolve();
   private inQueue: Promise<void> = Promise.resolve();
@@ -308,13 +308,13 @@ class Channel {
   constructor(
     private keys: RoomKeys,
     inbox: string,
-    onFrame: (f: Frame) => void,
+    onFrame: (f: F) => void,
     onReady: () => void,
   ) {
     const receive = (data: Uint8Array) => {
       this.inQueue = this.inQueue
         .then(async () => {
-          const f = (await unseal(keys.key, data)) as Frame;
+          const f = (await unseal(keys.key, data)) as F;
           if (!this.closed && typeof f?.f === 'string') onFrame(f);
         })
         .catch(() => {
@@ -328,7 +328,7 @@ class Channel {
     return this.brokers.some((b) => b.ready);
   }
 
-  send(to: string, f: Frame) {
+  send(to: string, f: F) {
     this.outQueue = this.outQueue
       .then(async () => this.sendNow(to, await seal(this.keys.key, f)))
       .catch(() => {});

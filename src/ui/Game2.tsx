@@ -17,7 +17,7 @@ import {
 } from '../engine/engine';
 import type { Color, GameEvent, GameState, Move, PromoKind } from '../engine/types';
 import { LEVEL_LABEL } from '../ai/client';
-import type { Session2 } from '../session/session2';
+import { OPPONENT_LEFT, type Session2 } from '../session/session2';
 import { useStore } from '../session/store';
 import { Board, type Badge, type BoardEffect, type TargetKind } from './Board';
 import { describeId } from './describe';
@@ -58,10 +58,12 @@ export function Game2({
   session,
   onMenu,
   onRematch,
+  onNewOpponent,
 }: {
   session: Session2;
   onMenu: () => void;
   onRematch?: () => void;
+  onNewOpponent?: () => void;
 }) {
   const snap = useStore(session);
   const state = snap.state!;
@@ -240,6 +242,9 @@ export function Game2({
   const mySecrets = secretSummary(state, me);
   const oppLabel = snap.kind === 'ai' ? `Computer (${LEVEL_LABEL[snap.level!]})` : snap.oppName ?? 'Opponent';
 
+  // When a host leaves, the guest never learns what the host was hiding.
+  const secretsUnknown = snap.role === 'guest' && state.result?.reason === OPPONENT_LEFT;
+
   let turnTitle: string;
   let turnSub: string;
   if (over) {
@@ -289,7 +294,7 @@ export function Game2({
         <div className="panel-head">
           <span className="brand">Chaos Chess</span>
           <span className="muted small">
-            {snap.kind === 'online' ? `Room ${snap.code} · ` : snap.kind === 'ai' ? `vs ${oppLabel} · ` : ''}Move {fullMove(state)}
+            {snap.kind === 'online' && !snap.matched ? `Room ${snap.code} · ` : snap.kind !== 'local' ? `vs ${oppLabel} · ` : ''}Move {fullMove(state)}
           </span>
         </div>
 
@@ -583,7 +588,7 @@ export function Game2({
         <Modal onClose={() => setDialog(null)}>
           <h3>Leave this game?</h3>
           <p className="muted">
-            {snap.kind === 'online' ? 'You will leave the room and the game will end.' : 'The current game will be lost.'}
+            {snap.kind === 'online' ? (snap.matched && !over ? 'Leaving now counts as a loss.' : 'You will leave the room and the game will end.') : 'The current game will be lost.'}
           </p>
           <div className="modal-actions">
             <button className="btn ghost" onClick={() => setDialog(null)}>Stay</button>
@@ -601,7 +606,7 @@ export function Game2({
           <p className="muted">{state.result!.reason}</p>
           {anySecrets && (
             <div className="reveal-grid">
-              {(['w', 'b'] as Color[]).map((c) => (
+              {(['w', 'b'] as Color[]).filter((c) => c === me || !secretsUnknown).map((c) => (
                 <div className="reveal-col" key={c}>
                   <div className="reveal-head">
                     <span className={`turn-dot dot-${c} sm`} /> {colorName(c)}'s secrets
@@ -631,8 +636,11 @@ export function Game2({
           <div className="modal-actions">
             <button className="btn ghost" onClick={() => setOverOpen(false)}>View board</button>
             <button className="btn ghost" onClick={onMenu}>Main menu</button>
+            {snap.matched && (
+              <button className={`btn${snap.oppConnected ? '' : ' primary'}`} onClick={onNewOpponent}>New opponent</button>
+            )}
             <button
-              className="btn primary"
+              className={`btn${snap.matched && !snap.oppConnected ? '' : ' primary'}`}
               disabled={snap.kind === 'online' && (!snap.oppConnected || snap.rematch === 'sent')}
               onClick={() => (onRematch ? onRematch() : session.requestRematch?.())}
             >
