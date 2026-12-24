@@ -33,10 +33,14 @@ import {
   HomeIcon,
   LockIcon,
   MineIcon,
+  MuteIcon,
   SearchIcon,
+  SoundIcon,
 } from './icons';
 import { Modal } from './Modal';
 import { PieceGlyph } from './PieceGlyph';
+import { cues2 } from './cues';
+import { setSoundOn, useGameSounds, useSoundOn } from './sound';
 
 type Dialog =
   | { kind: 'agent' }
@@ -86,6 +90,9 @@ export function Game2({
   const [overOpen, setOverOpen] = useState(true);
   const logRef = useRef<HTMLDivElement>(null);
   const lastTurn = useRef(turn);
+  const soundOn = useSoundOn();
+  const selfMoved = useCallback((before: GameState) => local || before.turn === me, [local, me]);
+  useGameSounds(state, cues2, selfMoved);
 
   // New turn: clear selections; in same-screen games, hide the previous player's secrets.
   useEffect(() => {
@@ -447,6 +454,14 @@ export function Game2({
           </button>
           <button className="icon-btn" title="How to play" onClick={() => setDialog({ kind: 'help' })}>
             ?
+          </button>
+          <button
+            className="icon-btn"
+            title={soundOn ? 'Mute sounds' : 'Turn sounds on'}
+            aria-pressed={soundOn}
+            onClick={() => setSoundOn(!soundOn)}
+          >
+            {soundOn ? <SoundIcon /> : <MuteIcon />}
           </button>
           <div className="grow" />
           {!over ? (

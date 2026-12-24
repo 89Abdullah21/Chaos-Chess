@@ -8,11 +8,14 @@ import {
   legalMoves4,
   type Kind4,
   type P4,
+  type State4,
 } from '../engine4/engine4';
 import type { Session4 } from '../session/session4';
 import { useStore } from '../session/store';
 import { Board4 } from './Board4';
-import { FlagIcon, FlipIcon, HomeIcon } from './icons';
+import { FlagIcon, FlipIcon, HomeIcon, MuteIcon, SoundIcon } from './icons';
+import { cues4 } from './cues';
+import { setSoundOn, useGameSounds, useSoundOn } from './sound';
 import { FourPlayerRules } from './HowToPlay';
 import { Modal } from './Modal';
 
@@ -48,6 +51,10 @@ export function Game4({
   const [overOpen, setOverOpen] = useState(true);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const logRef = useRef<HTMLDivElement>(null);
+  const soundOn = useSoundOn();
+  const myColor = snap.me;
+  const selfMoved = useCallback((before: State4) => local || before.turn === myColor, [local, myColor]);
+  useGameSounds(state, cues4, selfMoved);
 
   useEffect(() => setSelected(null), [state.ply, turn]);
   useEffect(() => {
@@ -109,7 +116,6 @@ export function Game4({
   );
 
   const score = (c: P4) => state.captured[c].reduce((n, p) => n + POINTS[p.kind], 0);
-  const myColor = snap.me;
   const asked = !!snap.seats.find((s) => s.color === myColor)?.rematch;
   const amOut = myColor ? !state.alive[myColor] : false;
 
@@ -212,6 +218,14 @@ export function Game4({
           </button>
           <button className="icon-btn" title="Rules" onClick={() => setDialog('help')}>
             ?
+          </button>
+          <button
+            className="icon-btn"
+            title={soundOn ? 'Mute sounds' : 'Turn sounds on'}
+            aria-pressed={soundOn}
+            onClick={() => setSoundOn(!soundOn)}
+          >
+            {soundOn ? <SoundIcon /> : <MuteIcon />}
           </button>
           <div className="grow" />
           {!over && !amOut ? (
