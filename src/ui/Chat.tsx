@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { CHAT_MAX, isEmojiOnly, type ChatMsg } from '../session/chat';
-import { SmileIcon, XIcon } from './icons';
+import { CHAT_MAX, isEmojiOnly, type ChatMsg, type RoomChat } from '../session/chat';
+import { useStore } from '../session/store';
+import { ChatIcon, SmileIcon, XIcon } from './icons';
 
 const EMOJIS = [
   '😀', '😂', '🙂', '😉', '😍', '😎', '🤔', '😅',
@@ -12,22 +13,26 @@ const EMOJIS = [
 
 export function Chat({
   messages,
-  name,
-  connected,
+  title,
+  mutedNote,
+  offline,
   muted,
   onSend,
   onMute,
   onClose,
 }: {
   messages: ChatMsg[];
-  name: string;
-  connected: boolean;
+  title: string;
+  mutedNote: string;
+  /** Why nothing can be sent right now, if so. */
+  offline: string | null;
   muted: boolean;
   /** Returns false when messages are being sent too quickly. */
   onSend: (text: string) => boolean;
   onMute: (muted: boolean) => void;
   onClose: () => void;
 }) {
+  const connected = !offline;
   const [text, setText] = useState('');
   const [picker, setPicker] = useState(false);
   const [slow, setSlow] = useState(false);
@@ -76,7 +81,7 @@ export function Chat({
       }}
     >
       <header className="chat-head">
-        <span className="chat-title">Chat with {name}</span>
+        <span className="chat-title">{title}</span>
         <button className="link" aria-pressed={muted} onClick={() => onMute(!muted)}>
           {muted ? 'Unmute' : 'Mute'}
         </button>
@@ -88,13 +93,14 @@ export function Chat({
         {messages.length === 0 && <p className="muted small center">Say hello 👋</p>}
         {messages.map((m) => (
           <div key={m.id} className={`chat-msg${m.mine ? ' mine-msg' : ''}${isEmojiOnly(m.text) ? ' emoji-msg' : ''}`} dir="auto">
+            {m.by && <span className={`chat-by by-${m.by.color}`}>{m.by.name}</span>}
             {m.text}
           </div>
         ))}
       </div>
       {(muted || slow || !connected) && (
         <p className="muted small center" role="status">
-          {!connected ? `${name} is no longer connected.` : slow ? 'You’re sending messages too quickly. Wait a moment.' : `You won’t get messages or calls from ${name}.`}
+          {offline ? offline : slow ? 'You’re sending messages too quickly. Wait a moment.' : mutedNote}
         </p>
       )}
       {picker && (
@@ -132,5 +138,66 @@ export function Chat({
         </button>
       </form>
     </section>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Group chat (4-player rooms)                                         */
+/* ------------------------------------------------------------------ */
+
+export function GroupChat({ chat, offline, onClose }: { chat: RoomChat; offline: string | null; onClose: () => void }) {
+  const { messages, muted, unread } = useStore(chat);
+  useEffect(() => {
+    if (unread) chat.read();
+  }, [unread, chat]);
+  return (
+    <Chat
+      messages={messages}
+      title="Room chat"
+      mutedNote="You won’t see new messages from this room."
+      offline={offline}
+      muted={muted}
+      onSend={(text) => chat.send(text)}
+      onMute={(m) => chat.mute(m)}
+      onClose={onClose}
+    />
+  );
+}
+
+export function GroupChatButton({ chat, open, onToggle, label = false }: { chat: RoomChat; open: boolean; onToggle: () => void; label?: boolean }) {
+  const { unread } = useStore(chat);
+  return (
+    <button
+      className={`${label ? 'btn' : 'icon-btn'} chat-btn${open ? ' on' : ''}`}
+      title={open ? 'Close chat' : 'Chat'}
+      aria-label={unread ? `Chat, ${unread} unread` : 'Chat'}
+      aria-expanded={open}
+      onClick={onToggle}
+    >
+      <ChatIcon size={label ? 17 : undefined} />
+      {label && ' Chat'}
+      {unread > 0 && !open && <span className="unread">{unread > 9 ? '9+' : unread}</span>}
+    </button>
+  );
+}
+
+/** A brief look at each message that arrives while the chat is closed. */
+export function ChatPreview({ chat }: { chat: RoomChat }) {
+  const { messages, unread } = useStore(chat);
+  const seen = useRef(messages.at(-1)?.id ?? 0);
+  const [shown, setShown] = useState<ChatMsg | null>(null);
+  useEffect(() => {
+    const last = messages.at(-1);
+    if (!last || last.mine || last.id <= seen.current) return;
+    seen.current = last.id;
+    setShown(last);
+    const t = setTimeout(() => setShown(null), 3500);
+    return () => clearTimeout(t);
+  }, [messages]);
+  if (!shown || !unread) return null;
+  return (
+    <div className="toast toast-chat">
+      {shown.by?.name}: {shown.text}
+    </div>
   );
 }

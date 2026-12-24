@@ -1,0 +1,206 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { P4 } from '../engine4/engine4';
+import type { GuestRoom, HostRoom } from '../net/room';
+import { GroupCall, VoiceHub, type FromHub, type ToHub } from './groupCall';
+import { GuestSession4, HostSession4 } from './session4';
+import type { VoiceDeps } from './voiceLink';
+
+const flush = async () => {
+  for (let i = 0; i < 30; i++) await Promise.resolve();
+};
+
+/** A host and `n` guests wired straight to each other. */
+function room(n: number) {
+  const inbox = new Map<string, (m: unknown) => void>();
+  const hostRoom = {
+    code: 'ABC234',
+    onJoin: (_id: string) => {},
+    onLeave: (_id: string) => {},
+    onMessage: (_id: string, _m: unknown) => {},
+    send: (id: string, m: unknown) => inbox.get(id)?.(structuredClone(m)),
+    broadcast: (m: unknown) => [...inbox.keys()].forEach((id) => hostRoom.send(id, m)),
+    kick() {},
+    close() {},
+  };
+  const host = new HostSession4(hostRoom as unknown as HostRoom, 'Ann', 'easy');
+  const guests = Array.from({ length: n }, (_, i) => {
+    const id = `g${i}`;
+    const gr = { onMessage: (_m: unknown) => {}, onClose: () => {}, send: (m: unknown) => hostRoom.onMessage(id, structuredClone(m)), close() {} };
+    let guest!: GuestSession4;
+    inbox.set(id, (m) => {
+      const w = m as { t: string; seat: P4 };
+      if (w.t === 'welcome') guest = new GuestSession4(gr as unknown as GuestRoom, w.seat, 'ABC234');
+      else gr.onMessage(m);
+    });
+    hostRoom.onJoin(id);
+    gr.send({ t: 'hello', name: ['Bob', 'Cat', 'Dan'][i] });
+    return guest;
+  });
+  return { host, guests, hostRoom, inbox };
+}
+const lines = (s: HostSession4 | GuestSession4) => s.chat.getSnap().messages.map((m) => `${m.mine ? 'me' : m.by!.name}: ${m.text}`);
+
+describe('4-player room chat', () => {
+  it('reaches everyone once, with the right name', () => {
+    const { host, guests: [bob, cat] } = room(2);
+    host.chat.send('hi all 👋');
+    bob.chat.send('hello');
+    expect(lines(host)).toEqual(['me: hi all 👋', 'Bob: hello']);
+    expect(lines(bob)).toEqual(['Ann: hi all 👋', 'me: hello']);
+    expect(lines(cat)).toEqual(['Ann: hi all 👋', 'Bob: hello']);
+  });
+
+  it('still passes messages on when the host has muted the chat', () => {
+    const { host, guests: [bob, cat] } = room(2);
+    host.chat.mute(true);
+    bob.chat.send('psst');
+    expect(lines(host)).toEqual([]);
+    expect(lines(cat)).toEqual(['Bob: psst']);
+  });
+
+  it('ignores outsiders, junk and floods, and nobody can pose as someone else', () => {
+    const { host, guests: [, cat], hostRoom } = room(2);
+    hostRoom.onMessage('nobody', { t: 'chat4', text: 'x' });
+    for (const m of [{ t: 'chat4' }, { t: 'chat4', text: 5 }, { t: 'voice4' }, { t: 'voice4', v: { k: 'signal' } }]) {
+      expect(() => hostRoom.onMessage('g0', m)).not.toThrow();
+    }
+    hostRoom.onMessage('g0', { t: 'chat4', from: 'r', text: 'I am Ann' });
+    expect(lines(cat)).toEqual(['Bob: I am Ann']);
+    for (let i = 0; i < 50; i++) hostRoom.onMessage('g0', { t: 'chat4', text: `spam ${i}` });
+    expect(lines(host)).toHaveLength(10);
+  });
+});
+
+/* ---------------- voice ---------------- */
+
+class FakePc {
+  connectionState = 'new';
+  remoteDescription: unknown = null;
+  onconnectionstatechange: (() => void) | null = null;
+  closed = false;
+  addTrack() {}
+  createOffer = async () => ({ type: 'offer', sdp: 'o' });
+  createAnswer = async () => ({ type: 'answer', sdp: 'a' });
+  setLocalDescription = async () => {};
+  setRemoteDescription = async (d: unknown) => void (this.remoteDescription = d);
+  addIceCandidate = async () => {};
+  close() {
+    this.closed = true;
+  }
+  becomes(s: string) {
+    this.connectionState = s;
+    this.onconnectionstatechange?.();
+  }
+}
+
+function voices(colors: P4[]) {
+  const calls = new Map<P4, GroupCall>();
+  const pcs = new Map<P4, FakePc[]>(colors.map((c) => [c, []]));
+  const tracks = new Map<P4, { enabled: boolean; live: boolean }>();
+  const signals: { from: P4; to: P4; type?: string }[] = [];
+  const hub = new VoiceHub((to, m) => calls.get(to)?.receive(structuredClone(m)));
+  for (const c of colors) {
+    const deps: VoiceDeps = {
+      mic: async () => {
+        const t = { enabled: true, live: true, stop: () => void (t.live = false) };
+        tracks.set(c, t);
+        return { getTracks: () => [t], getAudioTracks: () => [t] } as unknown as MediaStream;
+      },
+      connect: () => {
+        const pc = new FakePc();
+        pcs.get(c)!.push(pc);
+        return pc as unknown as RTCPeerConnection;
+      },
+      speaker: () => () => {},
+    };
+    calls.set(c, new GroupCall(c, (m: ToHub) => {
+      if (m.k === 'signal' && m.s.k === 'sdp') signals.push({ from: c, to: m.to, type: m.s.type });
+      hub.receive(c, structuredClone(m), colors);
+    }, deps));
+  }
+  return { hub, pcs, tracks, signals, call: (c: P4) => calls.get(c)!, open: (c: P4) => pcs.get(c)!.filter((p) => !p.closed) };
+}
+
+describe('4-player room voice', () => {
+  it('connects everyone who is in to each other, and nobody else', async () => {
+    const v = voices(['r', 'b', 'y', 'g']);
+    for (const c of ['y', 'r', 'b'] as P4[]) {
+      await v.call(c).join();
+      await flush();
+    }
+    for (const c of ['r', 'b', 'y'] as P4[]) {
+      expect(v.open(c)).toHaveLength(2);
+      expect(v.open(c).every((p) => p.remoteDescription)).toBe(true);
+      expect(v.call(c).getSnap()).toMatchObject({ status: 'in', members: ['r', 'b', 'y'] });
+    }
+    // One offer and one answer for each of the three pairs.
+    expect(v.signals.map((s) => s.type).sort()).toEqual(['answer', 'answer', 'answer', 'offer', 'offer', 'offer']);
+    // Green has not joined: no microphone, but can see who is talking.
+    expect(v.tracks.has('g')).toBe(false);
+    expect(v.call('g').getSnap()).toMatchObject({ status: 'off', members: ['r', 'b', 'y'] });
+  });
+
+  it('lets one player leave and come back without disturbing the others', async () => {
+    const v = voices(['r', 'b', 'y']);
+    await Promise.all((['r', 'b', 'y'] as P4[]).map((c) => v.call(c).join()));
+    await flush();
+    const between = v.open('r').length;
+    expect(between).toBe(2);
+    v.call('b').leave();
+    expect([v.open('r').length, v.open('b').length, v.open('y').length]).toEqual([1, 0, 1]);
+    expect(v.tracks.get('b')!.live).toBe(false);
+    await v.call('b').join();
+    await flush();
+    expect([v.open('r').length, v.open('b').length, v.open('y').length]).toEqual([2, 2, 2]);
+    expect(v.open('b').every((p) => p.remoteDescription)).toBe(true);
+  });
+
+  it('keeps going when one pair cannot connect', async () => {
+    const v = voices(['r', 'b', 'y']);
+    for (const c of ['r', 'b', 'y'] as P4[]) await v.call(c).join();
+    await flush();
+    v.open('r')[0].becomes('connected');
+    v.open('r')[1].becomes('failed');
+    expect(v.call('r').getSnap()).toMatchObject({ status: 'in', peers: { b: 'live', y: 'failed' } });
+  });
+
+  it('drops stale and forged signals', async () => {
+    const got: FromHub[] = [];
+    const hub = new VoiceHub((_to, m) => m.k === 'signal' && got.push(m));
+    hub.receive('r', { k: 'join' }, ['r', 'b']);
+    hub.receive('b', { k: 'join' }, ['r', 'b']);
+    const s = { k: 'ice', c: {} };
+    hub.receive('b', { k: 'signal', to: 'r', a: 2, b: 1, s }, ['r', 'b']);
+    expect(got).toHaveLength(1);
+    for (const bad of [{ to: 'r', a: 9, b: 1, s }, { to: 'g', a: 2, b: 1, s }, { to: 'b', a: 2, b: 2, s }, { to: 'r', a: 2, b: 1, s: { x: 'y'.repeat(30000) } }]) {
+      hub.receive('b', { k: 'signal', ...bad }, ['r', 'b']);
+    }
+    expect(got).toHaveLength(1);
+  });
+
+  it('gives up waiting for a host that does not answer', async () => {
+    vi.useFakeTimers();
+    const track = { stop: vi.fn() };
+    const call = new GroupCall('b', () => {}, {
+      mic: async () => ({ getTracks: () => [track], getAudioTracks: () => [] }) as unknown as MediaStream,
+      connect: () => new FakePc() as unknown as RTCPeerConnection,
+      speaker: () => () => {},
+    });
+    await call.join();
+    vi.advanceTimersByTime(11_000);
+    vi.useRealTimers();
+    expect(call.getSnap()).toMatchObject({ status: 'off', note: expect.stringContaining('try again') });
+    expect(track.stop).toHaveBeenCalled();
+  });
+
+  it('removes a player who disconnects, and tells newcomers who is in', async () => {
+    const { host, guests: [bob, cat], hostRoom } = room(2);
+    hostRoom.onMessage('g0', { t: 'voice4', v: { k: 'join' } });
+    expect(host.voice.getSnap().members).toEqual(['b']);
+    expect(cat.voice.getSnap().members).toEqual(['b']);
+    expect(bob.voice.getSnap().status).toBe('off');
+    hostRoom.onLeave('g0');
+    expect(host.voice.getSnap().members).toEqual([]);
+    expect(cat.voice.getSnap().members).toEqual([]);
+  });
+});

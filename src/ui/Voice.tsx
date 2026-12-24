@@ -1,4 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { P4 } from '../engine4/engine4';
+import type { Seat4 } from '../net/protocol';
+import type { GroupCall } from '../session/groupCall';
 import { useStore } from '../session/store';
 import type { VoiceCall } from '../session/voice';
 import { HangUpIcon, MicIcon, MicOffIcon, PhoneIcon, XIcon } from './icons';
@@ -10,6 +13,15 @@ export function CallButton({ voice, disabled }: { voice: VoiceCall; disabled: bo
   return (
     <button className="btn small call-btn" title="Start a voice call" disabled={disabled} onClick={() => voice.join()}>
       <PhoneIcon size={15} /> Call
+    </button>
+  );
+}
+
+function MicButton({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  const label = on ? 'Turn your mic off' : 'Turn your mic on';
+  return (
+    <button className={`icon-btn${on ? '' : ' mic-off'}`} title={label} aria-label={label} onClick={() => onChange(!on)}>
+      {on ? <MicIcon /> : <MicOffIcon />}
     </button>
   );
 }
@@ -60,14 +72,7 @@ export function VoiceBar({ voice, name }: { voice: VoiceCall; name: string }) {
       {status === 'live' && (
         <>
           <span className="muted small voice-clock">{since && <Clock since={since} />}</span>
-          <button
-            className={`icon-btn${micOn ? '' : ' mic-off'}`}
-            title={micOn ? 'Turn your mic off' : 'Turn your mic on'}
-            aria-label={micOn ? 'Turn your mic off' : 'Turn your mic on'}
-            onClick={() => voice.setMic(!micOn)}
-          >
-            {micOn ? <MicIcon /> : <MicOffIcon />}
-          </button>
+          <MicButton on={micOn} onChange={(on) => voice.setMic(on)} />
           <button className="btn danger small" onClick={() => voice.leave()}>
             <HangUpIcon size={16} /> End
           </button>
@@ -90,6 +95,85 @@ export function VoiceBar({ voice, name }: { voice: VoiceCall; name: string }) {
       )}
       {status === 'off' && (
         <button className="chat-icon" title="Dismiss" aria-label="Dismiss" onClick={() => voice.clearNote()}>
+          <XIcon size={16} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Group voice (4-player rooms)                                        */
+/* ------------------------------------------------------------------ */
+
+/** Opens a voice chat. Once somebody is in, the bar below offers to join instead. */
+export function GroupVoiceButton({ call, disabled }: { call: GroupCall; disabled: boolean }) {
+  const { status, members } = useStore(call);
+  if (status !== 'off' || members.length) return null;
+  return (
+    <button className="btn small call-btn" title="Start a voice chat with this room" disabled={disabled} onClick={() => call.join()}>
+      <PhoneIcon size={15} /> Voice
+    </button>
+  );
+}
+
+const listNames = (n: string[]) => (n.length < 2 ? n.join('') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`);
+
+export function GroupVoiceBar({ call, seats, me }: { call: GroupCall; seats: Seat4[]; me: P4 }) {
+  const { status, members, peers, micOn, note } = useStore(call);
+  const others = members.filter((c) => c !== me);
+  const name = (c: P4) => seats.find((s) => s.color === c)?.name ?? 'Player';
+
+  // One soft chime when a voice chat starts without you.
+  const waiting = status === 'off' && others.length > 0;
+  const wasWaiting = useRef(waiting);
+  useEffect(() => {
+    if (waiting && !wasWaiting.current) play(['special']);
+    wasWaiting.current = waiting;
+  }, [waiting]);
+
+  useEffect(() => {
+    if (!note) return;
+    const t = setTimeout(() => call.clearNote(), 7000);
+    return () => clearTimeout(t);
+  }, [note, call]);
+
+  if (status === 'off' && !others.length && !note) return null;
+
+  const live = others.filter((c) => peers[c] === 'live');
+  const failed = others.filter((c) => peers[c] === 'failed');
+  const text =
+    status === 'opening' ? 'Allow your microphone…'
+    : status === 'joining' ? 'Joining voice…'
+    : status === 'off' ? note ?? `${listNames(others.map(name))} ${others.length > 1 ? 'are' : 'is'} in voice`
+    : failed.length ? `Can’t reach ${listNames(failed.map(name))}`
+    : live.length ? `${micOn ? 'With' : 'Mic off · with'} ${listNames(live.map(name))}`
+    : others.length ? 'Connecting…'
+    : 'Waiting for others to join';
+
+  return (
+    <div className={`card voice-bar voice-${waiting ? 'incoming' : status}`}>
+      <span className="voice-text" role="status">
+        {others.length > 0 && (
+          <span className="voice-dots" aria-hidden>
+            {others.map((c) => (
+              <span key={c} className={`turn-dot sm dot4-${c}${status === 'in' && peers[c] !== 'live' ? ' faint' : ''}`} />
+            ))}
+          </span>
+        )}
+        <span>{text}</span>
+      </span>
+      {status === 'in' && <MicButton on={micOn} onChange={(on) => call.setMic(on)} />}
+      {status !== 'off' ? (
+        <button className={`btn small${status === 'in' ? ' danger' : ''}`} onClick={() => call.leave()}>
+          {status === 'in' ? <><HangUpIcon size={16} /> Leave</> : 'Cancel'}
+        </button>
+      ) : others.length ? (
+        <button className="btn small answer" onClick={() => call.join()}>
+          <PhoneIcon size={15} /> Join
+        </button>
+      ) : (
+        <button className="chat-icon" title="Dismiss" aria-label="Dismiss" onClick={() => call.clearNote()}>
           <XIcon size={16} />
         </button>
       )}

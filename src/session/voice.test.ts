@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { VoiceCall, type VoiceDeps, type VoiceMsg } from './voice';
+import { VoiceCall, type VoiceMsg } from './voice';
+import type { VoiceDeps } from './voiceLink';
 
 class FakePc {
   connectionState = 'new';
@@ -51,7 +52,7 @@ function side(host: boolean) {
       s.pcs.push(pc);
       return pc as unknown as RTCPeerConnection;
     },
-    speaker: () => {},
+    speaker: () => () => {},
   };
   s.call = new VoiceCall(host, (m) => (s.sent.push(m), s.out(m)), () => s.muted, deps);
   return s;

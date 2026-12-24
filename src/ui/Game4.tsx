@@ -15,6 +15,8 @@ import { useStore } from '../session/store';
 import { Board4 } from './Board4';
 import { FlagIcon, FlipIcon, HomeIcon, MuteIcon, SoundIcon } from './icons';
 import { cues4 } from './cues';
+import { ChatPreview, GroupChat, GroupChatButton } from './Chat';
+import { GroupVoiceBar, GroupVoiceButton } from './Voice';
 import { play, setSoundOn, useGameSounds, useSoundOn } from './sound';
 import { MoveTable, ReplayBar, useReplay } from './Replay';
 import { moveNumberAt, rows4 } from './moveRows';
@@ -56,6 +58,12 @@ export function Game4({
   const myColor = snap.me;
   const selfMoved = useCallback((before: State4) => local || before.turn === myColor, [local, myColor]);
   useGameSounds(state, cues4, selfMoved);
+
+  const { chat, voice } = session;
+  const [chatOpen, setChatOpen] = useState(false);
+  const company = snap.connected && snap.seats.some((s) => s.color !== myColor && (s.kind === 'guest' || s.kind === 'host'));
+  const resultsOpen = over && overOpen && !dialog;
+  const voiceBar = voice && <GroupVoiceBar call={voice} seats={snap.seats} me={myColor!} />;
 
   // The board can show any earlier position; the game itself carries on underneath.
   const positions = session.positions;
@@ -151,6 +159,7 @@ export function Game4({
       <div className="board-wrap">
         <div className="toasts" aria-live="polite">
           {snap.kind === 'online' && !snap.connected && <div className="toast toast-mine">Disconnected from the host</div>}
+          {chat && !chatOpen && <ChatPreview chat={chat} />}
           {toasts.map((t) => (
             <div key={t.id} className="toast">
               {t.text}
@@ -175,9 +184,12 @@ export function Game4({
           <span className="muted small">
             {snap.kind === 'online' ? `Room ${snap.code}` : snap.kind === 'ai' ? `vs Computer (${LEVEL_LABEL[snap.level]})` : 'Same screen'}
           </span>
+          {voice && <GroupVoiceButton call={voice} disabled={!company} />}
         </div>
 
-        <div className="panel-body">
+        {!resultsOpen && voiceBar}
+
+        <div className={`panel-body${chatOpen ? ' chat-open' : ''}`}>
           <div className={`card turn-card${canAct && !local ? ' my-turn' : ''}`}>
             <span className={`turn-dot dot4-${turn}${snap.thinking ? ' pulse' : ''}`} />
             <div className="grow">
@@ -188,6 +200,10 @@ export function Game4({
             </div>
             {!over && inCheck4(state, turn) && <span className="pill danger">Check</span>}
           </div>
+
+          {chat && chatOpen && (
+            <GroupChat chat={chat} offline={company ? null : 'Nobody else is connected.'} onClose={() => setChatOpen(false)} />
+          )}
 
           <div className="card players">
             {ORDER.map((c) => {
@@ -236,6 +252,7 @@ export function Game4({
           >
             {soundOn ? <SoundIcon /> : <MuteIcon />}
           </button>
+          {chat && <GroupChatButton chat={chat} open={chatOpen} onToggle={() => setChatOpen((o) => !o)} />}
           <div className="grow" />
           {!over && !amOut ? (
             <button className="btn" onClick={() => setDialog('resign')}>
@@ -284,7 +301,7 @@ export function Game4({
           </div>
         </Modal>
       )}
-      {over && overOpen && !dialog && (
+      {resultsOpen && (
         <Modal onClose={() => setOverOpen(false)}>
           <span className="eyebrow results">Game over</span>
           <h2 className="result-title">{title}</h2>
@@ -307,8 +324,10 @@ export function Game4({
               {snap.connected ? 'Waiting for the host to start the rematch…' : 'The host closed the room.'}
             </p>
           )}
+          {voiceBar}
           <div className="modal-actions">
             <button className="btn ghost" onClick={() => setOverOpen(false)}>Review game</button>
+            {chat && <GroupChatButton chat={chat} open={false} label onToggle={() => { setOverOpen(false); setChatOpen(true); }} />}
             <button className="btn ghost" onClick={onMenu}>Main menu</button>
             <button
               className="btn primary"

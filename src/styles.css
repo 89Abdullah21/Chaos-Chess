@@ -2137,3 +2137,63 @@ p {
     width: var(--board);
   }
 }
+
+/* Group chat and voice */
+.chat-by {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+}
+.by-r {
+  color: #f08a84;
+}
+.by-b {
+  color: #86b6f2;
+}
+.by-y {
+  color: #ecca69;
+}
+.by-g {
+  color: #7fd09a;
+}
+.voice-dots {
+  flex: none;
+  display: flex;
+  gap: 4px;
+}
+.turn-dot.faint {
+  opacity: 0.35;
+}
+.lobby-social {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lobby-social .btn {
+  flex: 1;
+  height: 40px;
+  font-size: 14px;
+}
+.lobby-social .voice-bar {
+  flex: 1;
+  min-width: 0;
+}
+.lobby-social .voice-bar .btn {
+  flex: none;
+  height: 32px;
+  font-size: 13px;
+}
+.lobby-social .voice-bar ~ .chat-btn {
+  flex: none;
+  height: 48px;
+}
+.menu > .chat {
+  flex: none;
+  height: 300px;
+  /* Opens clear of the header and Start button pinned at either end. */
+  scroll-margin: 76px 0 88px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

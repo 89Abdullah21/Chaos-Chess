@@ -1,7 +1,9 @@
 import { think4, type Level } from '../ai/client';
-import { ORDER, createGame4, resign4, tryMove4, type P4, type State4 } from '../engine4/engine4';
+import { NAMES, ORDER, createGame4, resign4, tryMove4, type P4, type State4 } from '../engine4/engine4';
 import type { GuestMsg, HostMsg, Seat4 } from '../net/protocol';
 import type { GuestRoom, HostRoom } from '../net/room';
+import { RoomChat, cleanChat, limiter } from './chat';
+import { GroupCall, VoiceHub } from './groupCall';
 import { GameStore } from './timeline';
 
 export interface Snap4 {
@@ -25,6 +27,9 @@ export interface Session4 extends GameStore<State4, Snap4> {
   start?(): void;
   /** Online only: the host starts another game; a guest asks the host for one. */
   requestRematch?(): void;
+  /** Online only. Both last through the lobby, the game and rematches. */
+  chat?: RoomChat;
+  voice?: GroupCall;
   leave(): void;
 }
 
@@ -143,6 +148,16 @@ export class LocalSession4 extends Authority4 implements Session4 {
 /* ------------------------------------------------------------------ */
 
 export class HostSession4 extends Authority4 implements Session4 {
+  /** Passes call set-up messages between the players. */
+  private hub = new VoiceHub((to, v) => {
+    if (to === 'r') return this.voice.receive(v);
+    const { peerId } = this.seatOf(to);
+    if (peerId) this.room.send(peerId, { t: 'voice4', v } satisfies HostMsg);
+  });
+  readonly voice: GroupCall = new GroupCall('r', (v) => this.hub.receive('r', v, this.players()));
+  readonly chat = new RoomChat((text) => this.relayChat('r', text));
+  private chatLimits = new Map<string, () => boolean>();
+
   constructor(private room: HostRoom, myName: string, level: Level) {
     super({
       kind: 'online',
@@ -175,6 +190,7 @@ export class HostSession4 extends Authority4 implements Session4 {
     room.onLeave = (id) => {
       const seat = this.snap.seats.find((s) => s.peerId === id);
       if (!seat) return;
+      this.chatLimits.delete(id);
       if (this.snap.phase === 'lobby') this.setSeat(seat.color, { kind: 'open', peerId: undefined, name: 'Open seat' });
       else {
         // A player dropped mid-game: a computer takes over their pieces.
@@ -182,6 +198,7 @@ export class HostSession4 extends Authority4 implements Session4 {
         this.set({ notice: `${seat.name} left — a computer took over.` });
         this.maybeThink();
       }
+      this.hub.remove(seat.color, this.players());
     };
     room.onMessage = (id, raw) => this.onGuest(id, raw as GuestMsg);
   }
@@ -195,10 +212,32 @@ export class HostSession4 extends Authority4 implements Session4 {
     this.room.broadcast({ t: 'seats', seats: this.snap.seats } satisfies HostMsg);
   }
 
+  /** Seats with a person in them. */
+  private players(): P4[] {
+    return this.snap.seats.filter((s) => s.kind === 'host' || s.kind === 'guest').map((s) => s.color);
+  }
+
+  private relayChat(from: P4, text: string) {
+    for (const s of this.snap.seats) {
+      if (s.peerId && s.color !== from) this.room.send(s.peerId, { t: 'chat4', from, text } satisfies HostMsg);
+    }
+  }
+
   private onGuest(id: string, m: GuestMsg) {
     const seat = this.snap.seats.find((s) => s.peerId === id);
     if (!seat || typeof m !== 'object' || m === null) return;
-    if (m.t === 'hello') this.setSeat(seat.color, { name: String(m.name || 'Friend').slice(0, 20) });
+    if (m.t === 'hello') {
+      this.setSeat(seat.color, { name: String(m.name || 'Friend').slice(0, 20) });
+      this.hub.greet(seat.color);
+    } else if (m.t === 'voice4') this.hub.receive(seat.color, m.v, this.players());
+    else if (m.t === 'chat4') {
+      const text = cleanChat(m.text);
+      let may = this.chatLimits.get(id);
+      if (!may) this.chatLimits.set(id, (may = limiter(10, 5000)));
+      if (!text || !may()) return;
+      this.relayChat(seat.color, text);
+      this.chat.receive(text, { color: seat.color, name: seat.name });
+    }
     else if (m.t === 'move4' && this.game) {
       const next = tryMove4(this.game, seat.color, m.from, m.to);
       if (next) this.commit(next);
@@ -237,6 +276,7 @@ export class HostSession4 extends Authority4 implements Session4 {
 
   leave() {
     super.leave();
+    this.voice.leave();
     this.room.close();
   }
 }
@@ -246,6 +286,9 @@ export class HostSession4 extends Authority4 implements Session4 {
 /* ------------------------------------------------------------------ */
 
 export class GuestSession4 extends GameStore<State4, Snap4> implements Session4 {
+  readonly voice: GroupCall = new GroupCall(this.snap.me!, (v) => this.room.send({ t: 'voice4', v } satisfies GuestMsg));
+  readonly chat = new RoomChat((text) => this.room.send({ t: 'chat4', text } satisfies GuestMsg));
+
   constructor(private room: GuestRoom, seat: P4, code: string) {
     super({
       kind: 'online',
@@ -265,8 +308,15 @@ export class GuestSession4 extends GameStore<State4, Snap4> implements Session4 
       if (typeof m !== 'object' || m === null) return;
       if (m.t === 'seats' && isSeats(m.seats)) this.set({ seats: m.seats.map(cleanSeat) });
       if (m.t === 'state4' && isSeats(m.seats) && isState4(m.state)) this.set({ state: m.state, seats: m.seats.map(cleanSeat), phase: 'game' });
+      if (m.t === 'voice4') this.voice.receive(m.v);
+      if (m.t === 'chat4' && isP4(m.from)) {
+        this.chat.receive(m.text, { color: m.from, name: this.snap.seats.find((s) => s.color === m.from)?.name ?? NAMES[m.from] });
+      }
     };
-    room.onClose = () => this.set({ connected: false });
+    room.onClose = () => {
+      this.voice.drop();
+      this.set({ connected: false });
+    };
   }
 
   move(from: number, to: number) {
@@ -282,6 +332,7 @@ export class GuestSession4 extends GameStore<State4, Snap4> implements Session4 
   }
 
   leave() {
+    this.voice.leave();
     this.room.close();
   }
 }

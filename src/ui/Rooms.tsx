@@ -11,7 +11,8 @@ import { Game4 } from './Game4';
 import { CheckIcon } from './icons';
 import { RULES } from './HowToPlay';
 import { Setup } from './Setup';
-import { VoiceBar } from './Voice';
+import { GroupChat, GroupChatButton } from './Chat';
+import { GroupVoiceBar, GroupVoiceButton, VoiceBar } from './Voice';
 
 /* ------------------------------------------------------------------ */
 /* Room code display                                                   */
@@ -206,11 +207,14 @@ export function Play2({
 
 export function Play4({ session, onMenu, onRematch }: { session: Session4; onMenu: () => void; onRematch?: () => void }) {
   const snap = useStore(session);
+  const [chatOpen, setChatOpen] = useState(false);
   useEffect(() => void window.scrollTo(0, 0), [snap.phase]);
   if (snap.phase === 'game' && snap.state) return <Game4 session={session} onMenu={onMenu} onRematch={onRematch} />;
 
   const host = snap.role === 'host';
   const joined = snap.seats.filter((s) => s.kind === 'guest').length;
+  const { chat, voice } = session;
+  const company = snap.connected && joined > 0;
   return (
     <main className="menu narrow">
       <div className="screen-head">
@@ -239,6 +243,16 @@ export function Play4({ session, onMenu, onRematch }: { session: Session4; onMen
           </div>
         ))}
       </div>
+      {chat && voice && (
+        <div className="lobby-social">
+          <GroupVoiceBar call={voice} seats={snap.seats} me={snap.me!} />
+          <GroupVoiceButton call={voice} disabled={!company} />
+          <GroupChatButton chat={chat} open={chatOpen} label onToggle={() => setChatOpen((o) => !o)} />
+        </div>
+      )}
+      {chat && chatOpen && (
+        <GroupChat chat={chat} offline={company ? null : 'You can chat once someone joins.'} onClose={() => setChatOpen(false)} />
+      )}
       {host ? (
         <div className="card menu-card">
           <div>

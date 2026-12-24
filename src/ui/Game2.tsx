@@ -367,8 +367,9 @@ export function Game2({
           {chatOpen && (
             <Chat
               messages={snap.chat}
-              name={snap.oppName ?? 'your opponent'}
-              connected={snap.oppConnected}
+              title={`Chat with ${snap.oppName ?? 'your opponent'}`}
+              mutedNote={`You won’t get messages or calls from ${snap.oppName ?? 'your opponent'}.`}
+              offline={snap.oppConnected ? null : `${snap.oppName ?? 'Your opponent'} is no longer connected.`}
               muted={snap.chatMuted}
               onSend={(text) => session.sendChat?.(text) ?? false}
               onMute={(m) => session.muteChat?.(m)}

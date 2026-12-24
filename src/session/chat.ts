@@ -1,7 +1,11 @@
+import { Store } from './store';
+
 export interface ChatMsg {
   id: number;
   mine: boolean;
   text: string;
+  /** Who wrote it, in rooms with more than two players. */
+  by?: { color: string; name: string };
 }
 
 /** Longest message, in characters (an emoji counts as one or a few). */
@@ -25,8 +29,8 @@ export function cleanChat(raw: unknown): string {
 }
 
 let nextId = 0;
-export const addChat = (list: ChatMsg[], mine: boolean, text: string): ChatMsg[] =>
-  [...list, { id: ++nextId, mine, text }].slice(-KEEP);
+export const addChat = (list: ChatMsg[], mine: boolean, text: string, by?: ChatMsg['by']): ChatMsg[] =>
+  [...list, { id: ++nextId, mine, text, ...(by ? { by } : {}) }].slice(-KEEP);
 
 /** Allows `max` messages in any `ms` milliseconds. */
 export function limiter(max: number, ms: number, clock: () => number = Date.now) {
@@ -43,3 +47,42 @@ export function limiter(max: number, ms: number, clock: () => number = Date.now)
 /** One to three emojis and nothing else, which the chat shows larger. */
 export const isEmojiOnly = (text: string) =>
   /^(?:(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2})[\p{Emoji_Modifier}\u200d\ufe0f\p{Extended_Pictographic}]*\s*){1,3}$/u.test(text);
+
+export interface RoomChatSnap {
+  messages: ChatMsg[];
+  unread: number;
+  muted: boolean;
+}
+
+/** One player's view of a room's group chat. */
+export class RoomChat extends Store<RoomChatSnap> {
+  private maySend = limiter(6, 5000);
+  private mayReceive = limiter(30, 5000);
+
+  constructor(private deliver: (text: string) => void) {
+    super({ messages: [], unread: 0, muted: false });
+  }
+
+  /** False when nothing was sent: empty, or too many in a row. */
+  send(raw: string) {
+    const text = cleanChat(raw);
+    if (!text || !this.maySend()) return false;
+    this.deliver(text);
+    this.set({ messages: addChat(this.snap.messages, true, text) });
+    return true;
+  }
+
+  receive(raw: unknown, by: { color: string; name: string }) {
+    const text = cleanChat(raw);
+    if (!text || this.snap.muted || !this.mayReceive()) return;
+    this.set({ messages: addChat(this.snap.messages, false, text, by), unread: this.snap.unread + 1 });
+  }
+
+  read() {
+    if (this.snap.unread) this.set({ unread: 0 });
+  }
+
+  mute(muted: boolean) {
+    this.set({ muted });
+  }
+}
