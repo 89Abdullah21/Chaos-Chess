@@ -3,7 +3,7 @@ import { LEVEL_LABEL, type Level } from '../ai/client';
 import { initialBoard } from '../engine/engine';
 import type { Settings } from '../engine/types';
 import { createGame4 } from '../engine4/engine4';
-import { CODE_LENGTH, normalizeCode } from '../net/room';
+import { CODE_LENGTH, parseCodeInput } from '../net/room';
 import type { GameMode } from '../net/protocol';
 import { Board } from './Board';
 import { Board4 } from './Board4';
@@ -70,7 +70,7 @@ export function Home({
       <input
         className="code-input"
         value={code}
-        onChange={(e) => setCode(normalizeCode(e.target.value))}
+        onChange={(e) => setCode(parseCodeInput(e.target.value))}
         placeholder="Room code"
         aria-label="Room code"
         autoComplete="off"

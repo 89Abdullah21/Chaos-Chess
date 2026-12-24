@@ -96,11 +96,12 @@ flowchart LR
     H["Host's browser<br/>runs the game, checks every move"] <== "moves over WebRTC" ==> G["Friend's browser"]
 ```
 
+- 🔁 **Works across networks.** If two browsers can't connect directly, the game switches to a relay through public MQTT servers. Messages are encrypted with a key made from the room code.
 - 🤫 **Secrets stay hidden.** In two-player games, the host's browser sends the guest only what they're allowed to see.
 - 🤖 **Empty seats get filled.** In four-player rooms, computers take any free seats and replace players who drop out.
 
 <details>
-<summary><b>🔧 Use your own PeerJS server</b></summary>
+<summary><b>🔧 Use your own servers</b></summary>
 
 <br>
 
@@ -112,6 +113,7 @@ The free public PeerJS server can be unreliable on some networks. To use your ow
 | `VITE_PEER_PORT` | `443` |
 | `VITE_PEER_PATH` | `/` |
 | `VITE_PEER_SECURE` | `true` |
+| `VITE_RELAY_URLS` | `wss://mqtt.example.com/mqtt` (comma-separated MQTT brokers for the relay) |
 
 </details>
 
