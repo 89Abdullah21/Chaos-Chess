@@ -6,6 +6,7 @@ import { cleanSettings, isGameState } from '../engine/validate';
 import type { Color, GameState, Settings, SetupChoice } from '../engine/types';
 import type { GuestMsg, HostMsg } from '../net/protocol';
 import type { GuestRoom, HostRoom } from '../net/room';
+import { addChat, cleanChat, limiter, type ChatMsg } from './chat';
 import { GameStore } from './timeline';
 
 export interface Snap2 {
@@ -30,6 +31,10 @@ export interface Snap2 {
   /** Paired with a stranger by matchmaking, rather than sharing a code with a friend. */
   matched: boolean;
   oppReady: boolean;
+  /** Online only. Kept through rematches. */
+  chat: ChatMsg[];
+  unread: number;
+  chatMuted: boolean;
 }
 
 export interface Session2 extends GameStore<GameState, Snap2> {
@@ -39,9 +44,15 @@ export interface Session2 extends GameStore<GameState, Snap2> {
   answerDraw(accept: boolean): void;
   /** Online only: ask for (or agree to) another game in the same room. */
   requestRematch?(): void;
+  /** Online only. False when nothing was sent: empty, or too many in a row. */
+  sendChat?(text: string): boolean;
+  readChat?(): void;
+  muteChat?(muted: boolean): void;
   clearPrivate(): void;
   leave(): void;
 }
+
+const NO_CHAT = { chat: [], unread: 0, chatMuted: false } satisfies Partial<Snap2>;
 
 const base = (settings: Settings): Snap2 => ({
   kind: 'local',
@@ -61,6 +72,7 @@ const base = (settings: Settings): Snap2 => ({
   oppConnected: true,
   matched: false,
   oppReady: false,
+  ...NO_CHAT,
 });
 
 /** In a matched game, whoever walks out loses. */
@@ -141,11 +153,42 @@ export class LocalSession2 extends GameStore<GameState, Snap2> implements Sessio
   }
 }
 
+/** Chat works the same way for both ends of an online game. */
+abstract class OnlineSession2 extends GameStore<GameState, Snap2> {
+  private maySend = limiter(6, 5000);
+  // A little looser, as messages can bunch up on the way.
+  private mayReceive = limiter(10, 5000);
+
+  protected abstract transmitChat(text: string): void;
+
+  protected receiveChat(raw: unknown) {
+    const text = cleanChat(raw);
+    if (!text || this.snap.chatMuted || !this.mayReceive()) return;
+    this.set({ chat: addChat(this.snap.chat, false, text), unread: this.snap.unread + 1 });
+  }
+
+  sendChat(raw: string) {
+    const text = cleanChat(raw);
+    if (!text || !this.snap.oppConnected || !this.maySend()) return false;
+    this.transmitChat(text);
+    this.set({ chat: addChat(this.snap.chat, true, text) });
+    return true;
+  }
+
+  readChat() {
+    if (this.snap.unread) this.set({ unread: 0 });
+  }
+
+  muteChat(chatMuted: boolean) {
+    this.set({ chatMuted });
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Online — host (plays White, runs the rules)                         */
 /* ------------------------------------------------------------------ */
 
-export class HostSession2 extends GameStore<GameState, Snap2> implements Session2 {
+export class HostSession2 extends OnlineSession2 implements Session2 {
   private full: GameState | null = null;
   private guest: string | null = null;
   private mine: SetupChoice | null = null;
@@ -175,13 +218,17 @@ export class HostSession2 extends GameStore<GameState, Snap2> implements Session
       }
       this.guest = null;
       this.theirs = null;
-      this.set({ oppConnected: false, oppReady: false, oppName: null, phase: 'waiting' });
+      this.set({ oppConnected: false, oppReady: false, oppName: null, phase: 'waiting', ...NO_CHAT });
     };
     room.onMessage = (id, raw) => this.onGuest(id, raw as GuestMsg);
   }
 
   private send(msg: HostMsg) {
     if (this.guest) this.room.send(this.guest, msg);
+  }
+
+  protected transmitChat(text: string) {
+    this.send({ t: 'chat', text });
   }
 
   private onGuest(id: string, m: GuestMsg) {
@@ -208,6 +255,9 @@ export class HostSession2 extends GameStore<GameState, Snap2> implements Session
         }
         break;
       }
+      case 'chat':
+        this.receiveChat(m.text);
+        break;
       case 'draw-offer':
         if (this.full && !this.full.result) this.set({ drawOffer: 'received' });
         break;
@@ -304,7 +354,7 @@ export class HostSession2 extends GameStore<GameState, Snap2> implements Session
 /* Online — guest (plays Black)                                        */
 /* ------------------------------------------------------------------ */
 
-export class GuestSession2 extends GameStore<GameState, Snap2> implements Session2 {
+export class GuestSession2 extends OnlineSession2 implements Session2 {
   constructor(private room: GuestRoom, settings: Settings, hostName: string, code: string, matched = false) {
     super({ ...base(settings), kind: 'online', me: 'b', phase: 'setup', code, role: 'guest', oppName: hostName, matched });
     room.onMessage = (raw) => this.onHost(raw as HostMsg);
@@ -316,6 +366,10 @@ export class GuestSession2 extends GameStore<GameState, Snap2> implements Sessio
         ...(won ? { state: { ...state, result: { winner: 'b', reason: OPPONENT_LEFT } }, drawOffer: 'none' } : {}),
       });
     };
+  }
+
+  protected transmitChat(text: string) {
+    this.room.send({ t: 'chat', text } satisfies GuestMsg);
   }
 
   private onHost(m: HostMsg) {
@@ -345,6 +399,9 @@ export class GuestSession2 extends GameStore<GameState, Snap2> implements Sessio
       }
       case 'notice':
         this.set({ notice: String(m.text ?? '').slice(0, 200) });
+        break;
+      case 'chat':
+        this.receiveChat(m.text);
         break;
       case 'draw-offer':
         this.set({ drawOffer: 'received' });

@@ -25,6 +25,7 @@ export type HostMsg =
   | { t: 'draw-offer' }
   | { t: 'draw-declined' }
   | { t: 'rematch' }
+  | { t: 'chat'; text: string }
   | { t: 'rematch-start'; settings: Settings }
   | { t: 'seats'; seats: Seat4[] }
   | { t: 'state4'; state: State4; seats: Seat4[] };
@@ -37,5 +38,6 @@ export type GuestMsg =
   | { t: 'draw-offer' }
   | { t: 'draw-answer'; accept: boolean }
   | { t: 'rematch' }
+  | { t: 'chat'; text: string }
   | { t: 'move4'; from: number; to: number }
   | { t: 'resign4' };

@@ -147,3 +147,17 @@ export const MuteIcon = ({ size, ...p }: P) => (
     <path d="m16 9.5 5 5M21 9.5l-5 5" />
   </svg>
 );
+
+export const ChatIcon = ({ size, ...p }: P) => (
+  <svg {...base(size)} {...p}>
+    <path d="M4 5h16v11H10l-4.5 4v-4H4z" />
+    <path d="M8 9.2h8M8 12.2h5" />
+  </svg>
+);
+
+export const SmileIcon = ({ size, ...p }: P) => (
+  <svg {...base(size)} {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M8.5 14.2a4.2 4.2 0 0 0 7 0M9 9.5v.5M15 9.5v.5" />
+  </svg>
+);

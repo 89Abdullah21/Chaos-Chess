@@ -24,6 +24,7 @@ import { describeId } from './describe';
 import { HowToPlay } from './HowToPlay';
 import {
   AgentIcon,
+  ChatIcon,
   CollapseIcon,
   CrownIcon,
   EyeIcon,
@@ -41,6 +42,7 @@ import { Modal } from './Modal';
 import { PieceGlyph } from './PieceGlyph';
 import { cues2 } from './cues';
 import { play, setSoundOn, useGameSounds, useSoundOn } from './sound';
+import { Chat } from './Chat';
 import { MoveTable, ReplayBar, useReplay } from './Replay';
 import { moveNumberAt, rows2 } from './moveRows';
 
@@ -54,7 +56,7 @@ type Dialog =
 
 interface Toast {
   id: number;
-  kind: GameEvent['kind'];
+  kind: GameEvent['kind'] | 'chat';
   text: string;
 }
 
@@ -106,6 +108,29 @@ export function Game2({
     if (to === from + 1) play(cues2(positions[from], positions[to]), selfMoved(positions[from]));
     else play(['move']);
   });
+
+  const chatting = snap.kind === 'online';
+  const [chatOpen, setChatOpen] = useState(false);
+  const unread = snap.unread;
+  const lastUnread = useRef(unread);
+  // Open chat: everything is read. Closed: show a short preview of what came in.
+  useEffect(() => {
+    const isNew = unread > lastUnread.current;
+    lastUnread.current = unread;
+    if (!unread) return;
+    if (chatOpen) return session.readChat?.();
+    if (!isNew) return;
+    const msg = session.getSnap().chat.filter((m) => !m.mine).at(-1);
+    if (!msg) return;
+    const t: Toast = { id: ++toastId, kind: 'chat', text: `${session.getSnap().oppName ?? 'Opponent'}: ${msg.text}` };
+    setToasts((all) => [...all.filter((x) => x.kind !== 'chat'), t].slice(-3));
+    setTimeout(() => setToasts((all) => all.filter((x) => x.id !== t.id)), 3500);
+  }, [unread, chatOpen, session]);
+  const openChat = () => {
+    setChatOpen(true);
+    setToasts((all) => all.filter((x) => x.kind !== 'chat'));
+  };
+
   const live = replay.live;
   const shown = live ? state : positions[replay.index];
   const canPlay = myTurn && live;
@@ -322,7 +347,7 @@ export function Game2({
           </span>
         </div>
 
-        <div className="panel-body">
+        <div className={`panel-body${chatOpen ? ' chat-open' : ''}`}>
           <div className={`card turn-card${!over && !local && turn === me ? ' my-turn' : ''}`}>
             <span className={`turn-dot dot-${turn}${snap.thinking ? ' pulse' : ''}`} />
             <div className="grow">
@@ -331,6 +356,18 @@ export function Game2({
             </div>
             {check && <span className="pill danger">Check</span>}
           </div>
+
+          {chatOpen && (
+            <Chat
+              messages={snap.chat}
+              name={snap.oppName ?? 'your opponent'}
+              connected={snap.oppConnected}
+              muted={snap.chatMuted}
+              onSend={(text) => session.sendChat?.(text) ?? false}
+              onMute={(m) => session.muteChat?.(m)}
+              onClose={() => setChatOpen(false)}
+            />
+          )}
 
           {settings.shrink && (
             <div className={`card collapse-card${warning ? ' warn' : ''}`}>
@@ -475,6 +512,18 @@ export function Game2({
           >
             {soundOn ? <SoundIcon /> : <MuteIcon />}
           </button>
+          {chatting && (
+            <button
+              className={`icon-btn chat-btn${chatOpen ? ' on' : ''}`}
+              title={chatOpen ? 'Close chat' : 'Chat'}
+              aria-label={unread ? `Chat, ${unread} unread` : 'Chat'}
+              aria-expanded={chatOpen}
+              onClick={() => (chatOpen ? setChatOpen(false) : openChat())}
+            >
+              <ChatIcon />
+              {unread > 0 && !chatOpen && <span className="unread">{unread > 9 ? '9+' : unread}</span>}
+            </button>
+          )}
           <div className="grow" />
           {!over ? (
             <>
@@ -661,6 +710,11 @@ export function Game2({
           )}
           <div className="modal-actions">
             <button className="btn ghost" onClick={() => setOverOpen(false)}>Review game</button>
+            {chatting && (
+              <button className="btn ghost" onClick={() => { setOverOpen(false); openChat(); }}>
+                Chat{unread ? ` (${unread})` : ''}
+              </button>
+            )}
             <button className="btn ghost" onClick={onMenu}>Main menu</button>
             {snap.matched && (
               <button className={`btn${snap.oppConnected ? '' : ' primary'}`} onClick={onNewOpponent}>New opponent</button>
