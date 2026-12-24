@@ -272,7 +272,7 @@ export function chooseAction2(full: GameState, level: Level): Action {
 
 /** Secret choices for a computer player. */
 export function aiSetup(settings: Settings, c: Color): SetupChoice {
-  const board = initialBoard();
+  const board = initialBoard(settings);
   const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
   const own = board.filter((p): p is Piece => !!p && p.color === c && (p.kind === 'N' || p.kind === 'B' || p.kind === 'P'));
   const centralPawns = board.filter(

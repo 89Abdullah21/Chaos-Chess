@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { aiSetup } from './ai/ai2';
 import type { Level } from './ai/client';
-import { DEFAULT_SETTINGS } from './engine/engine';
+import { DEFAULT_SETTINGS, dealSettings } from './engine/engine';
 import type { Color, Settings, SetupChoice } from './engine/types';
 import type { GameMode } from './net/protocol';
 import { HostRoom, normalizeCode } from './net/room';
@@ -15,7 +15,7 @@ import { Setup } from './ui/Setup';
 type Screen =
   | { s: 'home' }
   | { s: 'mode'; mode: GameMode }
-  | { s: 'setup2'; level: Level | null }
+  | { s: 'setup2'; level: Level | null; settings: Settings }
   | { s: 'play2'; session: Session2; again?: () => void }
   | { s: 'play4'; session: Session4; again?: () => void };
 
@@ -82,12 +82,18 @@ export default function App() {
 
   /* ---------------- 2 players ---------------- */
 
-  const startLocal2 = (level: Level | null, choices: Record<Color, SetupChoice>) => {
+  /** Deal a new game, then let the players choose their secrets if the rules need any. */
+  const newLocal2 = (level: Level | null) => {
+    const dealt = dealSettings(settings);
+    if (needsSetup(dealt)) show({ s: 'setup2', level, settings: dealt });
+    else startLocal2(level, dealt, empty2());
+  };
+
+  const startLocal2 = (level: Level | null, dealt: Settings, choices: Record<Color, SetupChoice>) => {
     sessionRef.current?.leave();
-    const setup = level ? { w: choices.w, b: aiSetup(settings, 'b') } : choices;
-    const session = new LocalSession2(settings, setup, level);
-    const again = () => (needsSetup(settings) ? show({ s: 'setup2', level }) : startLocal2(level, empty2()));
-    show({ s: 'play2', session, again });
+    const setup = level ? { w: choices.w, b: aiSetup(dealt, 'b') } : choices;
+    const session = new LocalSession2(dealt, setup, level);
+    show({ s: 'play2', session, again: () => newLocal2(level) });
   };
 
   /* ---------------- 4 players ---------------- */
@@ -106,7 +112,7 @@ export default function App() {
       setBusy(true);
       try {
         const room = await HostRoom.open();
-        if (mode === '2p') show({ s: 'play2', session: new HostSession2(room, settings, displayName) });
+        if (mode === '2p') show({ s: 'play2', session: new HostSession2(room, dealSettings(settings), displayName) });
         else show({ s: 'play4', session: new HostSession4(room, displayName, 'medium') });
       } catch (e) {
         setError((e as Error).message);
@@ -117,8 +123,7 @@ export default function App() {
     }
     const level = c.kind === 'ai' ? c.level : null;
     if (mode === '4p') return startLocal4(level);
-    if (needsSetup(settings)) show({ s: 'setup2', level });
-    else startLocal2(level, empty2());
+    newLocal2(level);
   };
 
   const join = async (code: string) => {
@@ -171,11 +176,11 @@ export default function App() {
       )}
       {screen.s === 'setup2' && (
         <Setup
-          settings={settings}
+          settings={screen.settings}
           players={screen.level ? ['w'] : ['w', 'b']}
           handoff={!screen.level}
           onCancel={() => setScreen({ s: 'mode', mode: '2p' })}
-          onDone={(c) => startLocal2(screen.level, c)}
+          onDone={(c) => startLocal2(screen.level, screen.settings, c)}
         />
       )}
       {screen.s === 'play2' && (

@@ -25,7 +25,7 @@ export type HostMsg =
   | { t: 'draw-offer' }
   | { t: 'draw-declined' }
   | { t: 'rematch' }
-  | { t: 'rematch-start' }
+  | { t: 'rematch-start'; settings: Settings }
   | { t: 'seats'; seats: Seat4[] }
   | { t: 'state4'; state: State4; seats: Seat4[] };
 

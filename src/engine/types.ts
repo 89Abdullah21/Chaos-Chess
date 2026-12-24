@@ -24,6 +24,10 @@ export interface Settings {
   spyHunt: boolean;
   mines: boolean;
   minesPerPlayer: number;
+  /** Shuffle the back-rank pieces. Every game gets its own arrangement. */
+  randomStart: boolean;
+  /** This game's back rank, a-file to h-file, once dealt (random start only). */
+  backRank?: Kind[];
 }
 
 export interface Mine {

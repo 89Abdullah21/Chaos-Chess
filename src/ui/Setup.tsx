@@ -24,7 +24,7 @@ export function Setup({
   onDone: (setup: Record<Color, SetupChoice>) => void;
   onCancel: () => void;
 }) {
-  const board = useMemo(() => initialBoard(), []);
+  const board = useMemo(() => initialBoard(settings), [settings]);
   const steps = useMemo(() => {
     const s: Step[] = [];
     if (settings.secretQueen) s.push('queen');

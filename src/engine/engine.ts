@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS: Settings = {
   spyHunt: true,
   mines: true,
   minesPerPlayer: 2,
+  randomStart: false,
 };
 
 /** The sleeper agent can be woken from this full move onward. */
@@ -59,7 +60,27 @@ function clone(s: GameState): GameState {
 /* Setup                                                               */
 /* ------------------------------------------------------------------ */
 
-export function initialBoard(): (Piece | null)[] {
+/** A shuffled back rank: never the classic one, and with the bishops on opposite colours. */
+export function randomBackRank(): Kind[] {
+  for (;;) {
+    const rank = [...BACK_RANK];
+    for (let i = rank.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [rank[i], rank[j]] = [rank[j], rank[i]];
+    }
+    const oppositeBishops = (rank.indexOf('B') + rank.lastIndexOf('B')) % 2 === 1;
+    if (oppositeBishops && rank.some((k, f) => k !== BACK_RANK[f])) return rank;
+  }
+}
+
+/** Settings for one new game. A random start gets a fresh arrangement each time. */
+export function dealSettings(settings: Settings): Settings {
+  return { ...settings, backRank: settings.randomStart ? randomBackRank() : undefined };
+}
+
+/** The starting position. Both sides mirror each other, so a random start is fair. */
+export function initialBoard(settings?: Settings): (Piece | null)[] {
+  const backRank = settings?.backRank ?? BACK_RANK;
   const board: (Piece | null)[] = Array(64).fill(null);
   const mk = (color: Color, kind: Kind, f: number): Piece => ({
     id: `${color}${kind}${f}`,
@@ -71,10 +92,10 @@ export function initialBoard(): (Piece | null)[] {
     moved: false,
   });
   for (let f = 0; f < 8; f++) {
-    board[sqAt(0, f)] = mk('w', BACK_RANK[f], f);
+    board[sqAt(0, f)] = mk('w', backRank[f], f);
     board[sqAt(1, f)] = mk('w', 'P', f);
     board[sqAt(6, f)] = mk('b', 'P', f);
-    board[sqAt(7, f)] = mk('b', BACK_RANK[f], f);
+    board[sqAt(7, f)] = mk('b', backRank[f], f);
   }
   return board;
 }
@@ -86,7 +107,7 @@ export function createGame(
     b: { secretQueenId: null, agentTargetId: null, mines: [] },
   },
 ): GameState {
-  const board = initialBoard();
+  const board = initialBoard(settings);
   const s: GameState = {
     settings,
     board,
@@ -241,7 +262,8 @@ function baseMoves(s: GameState, from: number, kind: Kind, color: Color, moved: 
     case 'K': {
       steps(s, from, ALL_DIRS, color, out);
       const home = color === 'w' ? 0 : 7;
-      if (!moved && r === home && f === 4 && !inCheck(s, color)) {
+      // There is no castling from a random start.
+      if (!s.settings.randomStart && !moved && r === home && f === 4 && !inCheck(s, color)) {
         const enemy = other(color);
         const rookOk = (rf: number) => {
           if (!inBounds(s, home, rf)) return false;

@@ -6,6 +6,7 @@ import {
   allLegalMoves,
   applyMove,
   createGame,
+  dealSettings,
   legalMoves,
   sqAt,
 } from './engine';
@@ -51,6 +52,36 @@ describe('classic rules', () => {
     s = play(s, 'e1', 'g1');
     expect(s.board[sq('g1')]?.kind).toBe('K');
     expect(s.board[sq('f1')]?.kind).toBe('R');
+  });
+});
+
+describe('random start', () => {
+  const random = { ...plain, randomStart: true };
+  const rank = (s: GameState, r: number) => s.board.slice(r * 8, r * 8 + 8).map((p) => p?.kind).join('');
+
+  it('deals a new, mirrored arrangement of the same pieces each game', () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 200; i++) {
+      const s = createGame(dealSettings(random));
+      const back = rank(s, 0);
+      expect(back).not.toBe('RNBQKBNR');
+      expect([...back].sort().join('')).toBe('BBKNNQRR');
+      expect((back.indexOf('B') + back.lastIndexOf('B')) % 2).toBe(1);
+      expect(rank(s, 7)).toBe(back);
+      expect(rank(s, 1) + rank(s, 6)).toBe('P'.repeat(16));
+      seen.add(back);
+    }
+    expect(seen.size).toBeGreaterThan(100);
+  });
+
+  it('leaves the classic start alone', () => {
+    expect(rank(createGame(dealSettings(plain)), 0)).toBe('RNBQKBNR');
+  });
+
+  it('has no castling, even with king and rook on their usual squares', () => {
+    const s = createGame({ ...random, backRank: ['N', 'R', 'B', 'Q', 'K', 'B', 'N', 'R'] });
+    s.board[sq('f1')] = s.board[sq('g1')] = null;
+    expect(legalMoves(s, sq('e1')).map((m) => m.to)).toEqual([sq('f1')]);
   });
 });
 

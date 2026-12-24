@@ -204,6 +204,29 @@ export function ModeScreen({
 
       <div className="mode-layout">
         <section className="card menu-card opponent-card">
+          {two && (
+            <div className="field">
+              <h2>Game type</h2>
+              <div className="segmented fill">
+                {[false, true].map((random) => (
+                  <button
+                    key={String(random)}
+                    className={settings.randomStart === random ? 'active' : ''}
+                    aria-pressed={settings.randomStart === random}
+                    disabled={busy}
+                    onClick={() => onSettings({ ...settings, randomStart: random })}
+                  >
+                    {random ? 'Random pieces' : 'Classic setup'}
+                  </button>
+                ))}
+              </div>
+              <p className="muted small">
+                {settings.randomStart
+                  ? 'The back-row pieces are shuffled differently every game, the same way for both players. No castling.'
+                  : 'Pieces start on their usual squares.'}
+              </p>
+            </div>
+          )}
           <h2>Play against</h2>
           <div className="opponents">
             {opponents.map((o) => (

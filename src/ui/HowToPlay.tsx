@@ -73,6 +73,10 @@ export function HowToPlay({ onClose }: { onClose: () => void }) {
           </div>
         ))}
       </div>
+      <p className="muted">
+        <strong>Random pieces.</strong> In this game type the back-row pieces are shuffled before every game. Both
+        players get the same arrangement, pawns start as usual, and there is no castling.
+      </p>
       <div className="callout">
         <strong>Pass &amp; play tip.</strong> Secrets are never shown on the board. On your turn, press{' '}
         <em>Show my secrets</em> to see your crown, agent and mines — and to unlock your secret queen's

@@ -34,6 +34,11 @@ Play either mode your way:
 - 🌐 **Friends online:** create a room and share its code
 - 🖥️ **Same screen:** pass one device around
 
+Two-player games come in two types:
+
+- ♜ **Classic setup:** pieces start on their usual squares.
+- 🎲 **Random pieces:** the back-row pieces are shuffled before every game, including rematches. Both players get the same arrangement, pawns start as usual, and there is no castling.
+
 ## 🌀 Chaos rules
 
 Switch each rule on or off before a two-player game.

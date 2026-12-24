@@ -49,10 +49,12 @@ const SERVER: PeerOptions = env.VITE_PEER_HOST
 /** Errors from a flaky connection to the matchmaking server — worth another try. */
 const RETRYABLE = new Set(['network', 'server-error', 'socket-error', 'socket-closed']);
 
+const NO_ROOM = "Room doesn't exist. Check the code, and make sure the host still has the game open.";
+
 function friendlyError(type: string | undefined): string {
   switch (type) {
     case 'peer-unavailable':
-      return 'No room with that code. Check the code and ask the host to keep the game open while you join.';
+      return NO_ROOM;
     case 'network':
     case 'server-error':
     case 'socket-error':
@@ -347,7 +349,8 @@ export class GuestRoom {
         JOIN_TIMEOUT_MS,
       );
       const answerTimer = setInterval(() => {
-        if (directError && relay?.readyAt && Date.now() - relay.readyAt > HOST_ANSWER_MS) fail(directError);
+        // Every host also listens on the relay, so silence there means the room isn't there.
+        if (directError && relay?.readyAt && Date.now() - relay.readyAt > HOST_ANSWER_MS) fail(NO_ROOM);
       }, 500);
       tryDirect();
     });

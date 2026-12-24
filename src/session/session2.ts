@@ -1,6 +1,6 @@
 import { think2, type Level } from '../ai/client';
 import { reduce, type Action, type PrivateMessage } from '../engine/actions';
-import { createGame } from '../engine/engine';
+import { createGame, dealSettings } from '../engine/engine';
 import { viewFor } from '../engine/view';
 import type { Color, GameState, Settings, SetupChoice } from '../engine/types';
 import type { GuestMsg, HostMsg } from '../net/protocol';
@@ -143,7 +143,7 @@ export class HostSession2 extends Store<Snap2> implements Session2 {
         return;
       }
       this.guest = id;
-      room.send(id, { t: 'welcome', mode: '2p', settings, hostName: this.myName } satisfies HostMsg);
+      room.send(id, { t: 'welcome', mode: '2p', settings: this.snap.settings, hostName: this.myName } satisfies HostMsg);
       this.set({ oppConnected: true, phase: this.mine ? 'ready' : 'setup' });
     };
     room.onLeave = (id) => {
@@ -217,8 +217,9 @@ export class HostSession2 extends Store<Snap2> implements Session2 {
     this.full = null;
     this.mine = null;
     this.theirs = null;
-    this.send({ t: 'rematch-start' });
-    this.set(FRESH);
+    const settings = dealSettings(this.snap.settings);
+    this.send({ t: 'rematch-start', settings });
+    this.set({ ...FRESH, settings });
   }
 
   private maybeStart() {
@@ -312,7 +313,7 @@ export class GuestSession2 extends Store<Snap2> implements Session2 {
         if (this.snap.rematch === 'none') this.set({ rematch: 'received' });
         break;
       case 'rematch-start':
-        this.set(FRESH);
+        this.set({ ...FRESH, settings: m.settings });
         break;
     }
   }

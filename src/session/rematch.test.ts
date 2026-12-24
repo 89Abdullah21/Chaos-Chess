@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS } from '../engine/engine';
+import { DEFAULT_SETTINGS, dealSettings } from '../engine/engine';
 import type { SetupChoice } from '../engine/types';
 import type { HostMsg } from '../net/protocol';
 import type { GuestRoom, HostRoom } from '../net/room';
@@ -66,6 +66,28 @@ describe('two-player rematch', () => {
       expect(s.getSnap().phase).toBe('game');
       expect(s.getSnap().state).toMatchObject({ result: null, turn: 'w', log: [] });
     }
+  });
+
+  it('shuffles the pieces again, identically for both players', () => {
+    const room = fakeRoom();
+    const host = new HostSession2(room.host, dealSettings({ ...plain, randomStart: true }), 'Ann');
+    const { guest: link, welcome } = room.join('g');
+    if (welcome.t !== 'welcome' || welcome.mode !== '2p') throw new Error('no welcome');
+    const guest = new GuestSession2(link, welcome.settings, 'Ann', 'ABC234');
+    const seen = new Set<string>();
+    for (let i = 0; i < 10; i++) {
+      const dealt = host.getSnap().settings.backRank;
+      expect(dealt).toHaveLength(8);
+      expect(guest.getSnap().settings.backRank).toEqual(dealt);
+      host.submitSetup(none);
+      guest.submitSetup(none);
+      expect(guest.getSnap().state!.board.slice(0, 8).map((p) => p!.kind)).toEqual(dealt);
+      seen.add(dealt!.join(''));
+      host.dispatch({ t: 'resign' });
+      host.requestRematch();
+      guest.requestRematch();
+    }
+    expect(seen.size).toBeGreaterThan(5);
   });
 
   it('cannot be requested mid-game or after the opponent leaves', () => {
