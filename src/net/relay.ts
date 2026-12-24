@@ -18,6 +18,11 @@ const RESEND_MS = 3000;
 const HEARTBEAT_MS = 15000;
 /** Background tabs may only run timers once a minute, so be patient. */
 const GONE_MS = 90000;
+const MAX_PACKET = 1 << 20;
+/** How far ahead of the next expected message a link will buffer. */
+const WINDOW = 256;
+/** A room never needs more connections than this, even counting people who are turned away. */
+const MAX_LINKS = 32;
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -123,6 +128,8 @@ class Broker {
       if (ws !== this.ws) return;
       this.lastHeard = Date.now();
       const { packets, rest } = parsePackets(concat(this.buf, new Uint8Array(e.data as ArrayBuffer)));
+      // No real packet is this large; a server sending one is broken or hostile.
+      if (rest.length > MAX_PACKET) return this.lost();
       this.buf = rest;
       for (const p of packets) this.onPacket(ws, p.head, p.body);
     };
@@ -258,8 +265,10 @@ export class RelayLink {
     this.lastSeen = Date.now();
     if (f.k === 'bye') this.end();
     else if (f.k === 'ack') {
+      if (!Number.isInteger(f.n)) return;
       for (const n of this.unacked.keys()) if (n <= f.n) this.unacked.delete(n);
     } else if (f.k === 'dat') {
+      if (!Number.isInteger(f.n) || f.n >= this.nextIn + WINDOW) return;
       if (f.n >= this.nextIn) this.early.set(f.n, f.d);
       const ready: unknown[] = [];
       while (this.early.has(this.nextIn)) {
@@ -362,6 +371,15 @@ export class RelayHost {
         let link = this.links.get(f.f);
         if (f.k === 'syn') {
           if (!link) {
+            if (this.links.size >= MAX_LINKS) {
+              for (const [id, l] of this.links) {
+                if (!l.open) {
+                  this.links.delete(id);
+                  this.byes.delete(id);
+                }
+              }
+              if (this.links.size >= MAX_LINKS) return;
+            }
             link = new RelayLink(f.f, HOST, (out) => this.channel.send(f.f, out));
             this.links.set(f.f, link);
             void seal(keys.key, { k: 'bye', f: HOST } satisfies Frame).then((b) => this.byes.set(f.f, b));

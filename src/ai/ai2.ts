@@ -44,6 +44,10 @@ function advance(s: GameState) {
       }
     }
     s.mines = s.mines.filter((m) => sqInBounds(s, m.sq));
+    for (let sq = 0; sq < 64; sq++) {
+      const p = s.board[sq];
+      if (p && p.kind === 'P' && rankOf(sq) === (p.color === 'w' ? s.hi : s.lo)) s.board[sq] = { ...p, kind: 'Q', revealed: p.secretQueen || p.revealed };
+    }
     if (lost.w || lost.b) {
       s.result = { winner: lost.w && lost.b ? null : lost.w ? 'b' : 'w', reason: '' };
     }
@@ -281,7 +285,7 @@ export function aiSetup(settings: Settings, c: Color): SetupChoice {
   const zone: number[] = [];
   for (const r of mineRanks(c)) for (let f = 1; f <= 6; f++) zone.push(r * 8 + f);
   const mines: number[] = [];
-  while (mines.length < settings.minesPerPlayer) {
+  while (mines.length < Math.min(settings.minesPerPlayer, zone.length)) {
     const sq = pick(zone);
     if (!mines.includes(sq)) mines.push(sq);
   }

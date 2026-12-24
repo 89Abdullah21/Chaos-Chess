@@ -8,6 +8,7 @@ import {
   resign,
 } from './engine';
 import type { Color, GameState, Move, PromoKind } from './types';
+import { isAction } from './validate';
 
 /** Everything a player can do. Online, these are what travels over the wire. */
 export type Action =
@@ -33,7 +34,7 @@ export interface Outcome {
 
 /** Validate and apply an action by `by`. Never trusts the move object it is given. */
 export function reduce(state: GameState, by: Color, a: Action): Outcome {
-  if (state.result) return { state };
+  if (state.result || !isAction(a)) return { state };
   if (a.t === 'resign') return { state: resign(state, by) };
   if (a.t === 'draw') return { state: agreeDraw(state) };
   if (state.turn !== by) return { state, notice: 'It is not your turn.' };

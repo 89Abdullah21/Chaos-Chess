@@ -372,7 +372,9 @@ export function Game2({
                         {avail === 'locked'
                           ? `From move ${AGENT_UNLOCK_MOVE}`
                           : avail === 'used'
-                            ? 'Already active'
+                            ? state.agents[me].status === 'active'
+                              ? 'Already active'
+                              : 'Caught by spy hunt'
                             : 'Uses your turn'}
                       </span>
                     </span>
@@ -682,7 +684,7 @@ function secretSummary(s: GameState, c: Color, final = false) {
     const sq = findSq(a.targetId);
     let value: string;
     if (a.status === 'active') value = sq >= 0 ? `Active on ${sqName(sq)}` : 'Activated, since lost';
-    else if (final && a.status === 'busted') value = 'Caught by spy hunt';
+    else if ((final || a.known) && a.status === 'busted') value = 'Caught by spy hunt';
     else if (sq < 0) value = 'Lost';
     else value = `Sleeping on ${sqName(sq)}`;
     out.push({ icon: AgentIcon, label: 'Sleeper agent', value });

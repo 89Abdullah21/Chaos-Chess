@@ -3,7 +3,8 @@ import { matchKey } from '../net/match';
 import type { HostMsg } from '../net/protocol';
 import { GuestRoom, normalizeCode } from '../net/room';
 import { GuestSession2 } from './session2';
-import { GuestSession4 } from './session4';
+import { GuestSession4, isP4 } from './session4';
+import { cleanSettings } from '../engine/validate';
 
 export type Joined = { mode: '2p'; session: GuestSession2 } | { mode: '4p'; session: GuestSession4 };
 
@@ -25,20 +26,22 @@ export async function joinByCode(rawCode: string, name: string, matched?: Settin
     };
     room.onMessage = (raw) => {
       const m = raw as HostMsg;
+      if (typeof m !== 'object' || m === null) return;
       if (m.t === 'full') {
         clearTimeout(timer);
         room.close();
         reject(new Error('That room is already full or the game has started.'));
       } else if (m.t === 'welcome') {
         clearTimeout(timer);
-        if (matched && (m.mode !== '2p' || matchKey(m.settings) !== matchKey(matched))) {
+        const settings = m.mode === '2p' ? cleanSettings(m.settings) : null;
+        if ((m.mode !== '2p' && (m.mode !== '4p' || !isP4(m.seat))) || (matched && (!settings || matchKey(settings) !== matchKey(matched)))) {
           room.close();
-          reject(new Error('That game uses different rules.'));
+          reject(new Error(matched ? 'That game uses different rules.' : 'The host sent something unexpected. Please try again.'));
           return;
         }
         const joined: Joined =
           m.mode === '2p'
-            ? { mode: '2p', session: new GuestSession2(room, m.settings, String(m.hostName).slice(0, 20), code, !!matched) }
+            ? { mode: '2p', session: new GuestSession2(room, settings!, String(m.hostName ?? 'Host').slice(0, 20), code, !!matched) }
             : { mode: '4p', session: new GuestSession4(room, m.seat, code) };
         room.send({ t: 'hello', name });
         resolve(joined);

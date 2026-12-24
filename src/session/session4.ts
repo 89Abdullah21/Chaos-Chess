@@ -30,6 +30,36 @@ export interface Session4 extends Store<Snap4> {
 
 const COMPUTER = 'Computer';
 
+/* What a host sends is checked before the screen draws it. */
+const isRec = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
+const isP4 = (x: unknown): x is P4 => typeof x === 'string' && (ORDER as string[]).includes(x);
+const isSeats = (x: unknown): x is Seat4[] =>
+  Array.isArray(x) && x.length === 4 && x.every((s, i) => isRec(s) && s.color === ORDER[i]);
+const cleanSeat = (s: Seat4): Seat4 => ({
+  color: s.color,
+  name: String(s.name ?? '').slice(0, 40),
+  kind: s.kind === 'host' || s.kind === 'guest' || s.kind === 'ai' ? s.kind : 'open',
+  rematch: s.rematch === true,
+});
+function isState4(s: unknown): s is State4 {
+  if (!isRec(s)) return false;
+  const perPlayer = (x: unknown) => isRec(x) && ORDER.every((c) => c in x);
+  return (
+    Array.isArray(s.board) &&
+    s.board.length === 196 &&
+    s.board.every((p) => p === null || (isRec(p) && isP4(p.color) && typeof p.kind === 'string' && p.kind.length === 1 && 'KQRBNP'.includes(p.kind))) &&
+    isP4(s.turn) &&
+    perPlayer(s.alive) &&
+    perPlayer(s.captured) &&
+    ORDER.every((c) => Array.isArray((s.captured as Record<string, unknown>)[c])) &&
+    Array.isArray(s.log) &&
+    Array.isArray(s.events) &&
+    Array.isArray(s.out) &&
+    (s.result === null || isRec(s.result))
+  );
+}
+export { isP4 };
+
 /** Shared engine for every session that holds the real game (local and online host). */
 abstract class Authority4 extends Store<Snap4> {
   protected alive = true;
@@ -167,7 +197,7 @@ export class HostSession4 extends Authority4 implements Session4 {
 
   private onGuest(id: string, m: GuestMsg) {
     const seat = this.snap.seats.find((s) => s.peerId === id);
-    if (!seat) return;
+    if (!seat || typeof m !== 'object' || m === null) return;
     if (m.t === 'hello') this.setSeat(seat.color, { name: String(m.name || 'Friend').slice(0, 20) });
     else if (m.t === 'move4' && this.game) {
       const next = tryMove4(this.game, seat.color, m.from, m.to);
@@ -232,8 +262,9 @@ export class GuestSession4 extends Store<Snap4> implements Session4 {
     });
     room.onMessage = (raw) => {
       const m = raw as HostMsg;
-      if (m.t === 'seats') this.set({ seats: m.seats });
-      if (m.t === 'state4') this.set({ state: m.state, seats: m.seats, phase: 'game' });
+      if (typeof m !== 'object' || m === null) return;
+      if (m.t === 'seats' && isSeats(m.seats)) this.set({ seats: m.seats.map(cleanSeat) });
+      if (m.t === 'state4' && isSeats(m.seats) && isState4(m.state)) this.set({ state: m.state, seats: m.seats.map(cleanSeat), phase: 'game' });
     };
     room.onClose = () => this.set({ connected: false });
   }

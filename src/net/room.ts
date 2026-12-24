@@ -12,8 +12,9 @@ const PREFIX = 'chaoschess-v2-';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I
 export const CODE_LENGTH = 6;
 
+/** Codes come from the secure random source: the code is also the room's encryption secret. */
 export const makeCode = () =>
-  Array.from({ length: CODE_LENGTH }, () => ALPHABET[Math.floor(Math.random() * ALPHABET.length)]).join('');
+  Array.from(crypto.getRandomValues(new Uint8Array(CODE_LENGTH)), (b) => ALPHABET[b % ALPHABET.length]).join('');
 
 export const normalizeCode = (s: string) =>
   s

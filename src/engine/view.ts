@@ -15,10 +15,14 @@ export function viewFor(s: GameState, viewer: Color): GameState {
     for (const p of v.board) {
       if (p && p.color === opp && p.secretQueen && !p.revealed) p.secretQueen = false;
     }
+    // A secret queen that fell off the board stays secret.
+    for (const p of v.voided) if (p.color === opp && p.secretQueen && !p.revealed) p.secretQueen = false;
     v.agents[opp] = { targetId: null, status: 'hidden' };
     v.secretQueenIds[opp] = null;
-    if (v.agents[viewer].status === 'busted') v.agents[viewer].status = 'hidden';
+    if (v.agents[viewer].status === 'busted' && !v.agents[viewer].known) v.agents[viewer].status = 'hidden';
     if (v.accused[opp]) v.accused[opp] = { pieceId: '', correct: false };
+    // Which pawn the opponent interrogated would tell the viewer whether their agent was caught.
+    if (v.turn === viewer) for (const e of v.events) if (e.kind === 'accuse') delete e.sq;
   }
   return v;
 }

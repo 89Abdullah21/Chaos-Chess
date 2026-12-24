@@ -39,6 +39,8 @@ export interface Mine {
 export interface Agent {
   targetId: string | null;
   status: 'hidden' | 'busted' | 'active';
+  /** The owner tried to wake a busted agent, so they now know it was caught. */
+  known?: boolean;
 }
 
 export interface Accusation {

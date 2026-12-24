@@ -2,6 +2,7 @@ import { think2, type Level } from '../ai/client';
 import { reduce, type Action, type PrivateMessage } from '../engine/actions';
 import { createGame, dealSettings } from '../engine/engine';
 import { viewFor } from '../engine/view';
+import { cleanSettings, isGameState } from '../engine/validate';
 import type { Color, GameState, Settings, SetupChoice } from '../engine/types';
 import type { GuestMsg, HostMsg } from '../net/protocol';
 import type { GuestRoom, HostRoom } from '../net/room';
@@ -103,7 +104,10 @@ export class LocalSession2 extends Store<Snap2> implements Session2 {
   }
 
   private async maybeThink() {
-    if (!this.aiLevel || this.full.result || this.full.turn !== 'b') return;
+    if (!this.aiLevel || this.full.result || this.full.turn !== 'b') {
+      if (this.snap.thinking) this.set({ thinking: false });
+      return;
+    }
     this.set({ thinking: true });
     const snapshot = this.full;
     const [action] = await Promise.all([think2(snapshot, this.aiLevel), new Promise((r) => setTimeout(r, 450))]);
@@ -181,7 +185,7 @@ export class HostSession2 extends Store<Snap2> implements Session2 {
   }
 
   private onGuest(id: string, m: GuestMsg) {
-    if (id !== this.guest) return;
+    if (id !== this.guest || typeof m !== 'object' || m === null) return;
     switch (m.t) {
       case 'hello':
         this.set({ oppName: String(m.name || 'Friend').slice(0, 20) });
@@ -271,6 +275,7 @@ export class HostSession2 extends Store<Snap2> implements Session2 {
   }
 
   offerDraw() {
+    if (!this.full || this.full.result) return;
     this.send({ t: 'draw-offer' });
     this.set({ drawOffer: 'sent' });
   }
@@ -314,18 +319,32 @@ export class GuestSession2 extends Store<Snap2> implements Session2 {
   }
 
   private onHost(m: HostMsg) {
+    if (typeof m !== 'object' || m === null) return;
     switch (m.t) {
       case 'opp-ready':
         this.set({ oppReady: true });
         break;
       case 'state2':
-        this.set({ state: m.state, phase: 'game', drawOffer: m.state.result ? 'none' : this.snap.drawOffer });
+        if (!isGameState(m.state)) return;
+        this.set({
+          state: { ...m.state, settings: cleanSettings(m.state.settings) },
+          phase: 'game',
+          drawOffer: m.state.result ? 'none' : this.snap.drawOffer,
+        });
         break;
-      case 'private':
-        this.set({ privateMsg: m.msg });
+      case 'private': {
+        const tone = m.msg?.tone;
+        this.set({
+          privateMsg: {
+            title: String(m.msg?.title ?? '').slice(0, 80),
+            body: String(m.msg?.body ?? '').slice(0, 400),
+            tone: tone === 'danger' || tone === 'success' ? tone : 'secret',
+          },
+        });
         break;
+      }
       case 'notice':
-        this.set({ notice: m.text });
+        this.set({ notice: String(m.text ?? '').slice(0, 200) });
         break;
       case 'draw-offer':
         this.set({ drawOffer: 'received' });
@@ -338,7 +357,7 @@ export class GuestSession2 extends Store<Snap2> implements Session2 {
         if (this.snap.rematch === 'none') this.set({ rematch: 'received' });
         break;
       case 'rematch-start':
-        this.set({ ...FRESH, settings: m.settings });
+        this.set({ ...FRESH, settings: cleanSettings(m.settings) });
         break;
     }
   }

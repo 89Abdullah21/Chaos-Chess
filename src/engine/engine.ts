@@ -145,8 +145,8 @@ export function createGame(
       if (p && p.color === other(c) && p.kind === 'P') s.agents[c].targetId = p.id;
     }
     if (settings.mines) {
-      for (const sq of ch.mines.slice(0, settings.minesPerPlayer)) {
-        if (mineRanks(c).includes(rankOf(sq)) && !board[sq]) s.mines.push({ sq, owner: c });
+      for (const sq of [...new Set(ch.mines)].slice(0, settings.minesPerPlayer)) {
+        if (Number.isInteger(sq) && mineRanks(c).includes(rankOf(sq)) && !board[sq]) s.mines.push({ sq, owner: c });
       }
     }
   }
@@ -413,6 +413,15 @@ function collapse(s: GameState) {
   const text = `The board collapsed to ${size}×${size}` + (lost ? ` — ${lost} piece${lost > 1 ? 's' : ''} fell` : '');
   emit(s, { kind: 'collapse', text });
   log(s, s.turn, text, true);
+  // A pawn left standing on the new last rank could never move again: it promotes.
+  for (let sq = 0; sq < 64; sq++) {
+    const p = s.board[sq];
+    if (p && p.kind === 'P' && rankOf(sq) === promoRank(s, p.color)) {
+      p.kind = 'Q';
+      if (p.secretQueen) p.revealed = true;
+      log(s, p.color, `Pawn on ${sqName(sq)} promoted as the board closed in`, true);
+    }
+  }
   if (kingLost.w && kingLost.b) s.result = { winner: null, reason: 'Both kings fell into the void' };
   else if (kingLost.w) s.result = { winner: 'b', reason: "White's king fell into the void" };
   else if (kingLost.b) s.result = { winner: 'w', reason: "Black's king fell into the void" };
@@ -580,7 +589,7 @@ export type AgentAvailability = 'off' | 'locked' | 'ready' | 'used';
 /** What the side to move can see about their own agent (never reveals a bust). */
 export function agentAvailability(s: GameState, c: Color = s.turn): AgentAvailability {
   if (!s.settings.sleeperAgent || !s.agents[c].targetId) return 'off';
-  if (s.agents[c].status === 'active') return 'used';
+  if (s.agents[c].status === 'active' || s.agents[c].known) return 'used';
   if (fullMove(s) < AGENT_UNLOCK_MOVE) return 'locked';
   return 'ready';
 }
@@ -614,7 +623,8 @@ export function activateAgent(state: GameState): ActionResult {
   const s = startAction(state);
   if (a.status === 'busted') {
     const wasInCheck = inCheck(s, c);
-    emit(s, { kind: 'agent-failed', text: 'Your agent was compromised! The spy hunt found them.', sq });
+    s.agents[c].known = true;
+    emit(s, { kind: 'agent-failed', text: `${colorName(c)}'s agent was compromised — the spy hunt had found them.`, sq });
     log(s, c, 'Agent activation failed — compromised', true);
     if (wasInCheck) {
       return { state: s, ok: false, consumed: false, message: 'Your agent was compromised! The spy hunt found them.' };

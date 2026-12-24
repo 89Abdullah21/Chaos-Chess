@@ -21,6 +21,7 @@ const OFFER_MS = 4000;
 const ROOM_MS = 25000;
 /** After a pairing fails, let others go first. */
 const AVOID_MS = 8000;
+const MAX_SEEN = 500;
 
 /** Two players can meet when these are equal. Options of switched-off rules don't matter. */
 export function matchKey(s: Settings): string {
@@ -102,6 +103,8 @@ export class Pairing {
     const isPeer = 'peer' in st && st.peer === f.f;
     switch (f.k) {
       case 'seek':
+        // The lobby is public: don't let a flood of made-up players fill memory.
+        if (this.seen.size >= MAX_SEEN && !this.seen.has(f.f)) return;
         this.seen.set(f.f, now);
         // Answer newcomers at once: timers are slow in background tabs.
         if (st.s === 'seeking' && f.f < this.self && now - this.lastSeek > 500) this.seek(now);
@@ -184,7 +187,7 @@ export class Lobby {
 
   /** Each message arrives once per broker. */
   private receive(f: MatchFrame & { id: string }) {
-    if (this.heard.has(f.id)) return;
+    if (typeof f.id !== 'string' || typeof f.k !== 'string' || this.heard.has(f.id)) return;
     if (this.heard.size > 5000) this.heard.clear();
     this.heard.add(f.id);
     this.pairing.receive(f);

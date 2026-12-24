@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { aiSetup } from './ai/ai2';
 import type { Level } from './ai/client';
-import { DEFAULT_SETTINGS, dealSettings } from './engine/engine';
+import { dealSettings } from './engine/engine';
+import { cleanSettings } from './engine/validate';
 import type { Color, Settings, SetupChoice } from './engine/types';
 import type { GameMode } from './net/protocol';
 import { HostRoom, normalizeCode } from './net/room';
@@ -24,14 +25,15 @@ type Screen =
 const SETTINGS_KEY = 'chaos-chess:settings';
 const NAME_KEY = 'chaos-chess:name';
 
-function load<T>(key: string, fallback: T): T {
+/** Saved values may be missing, damaged or edited by hand, so callers clean what they get. */
+function load(key: string): unknown {
   try {
     const raw = localStorage.getItem(key);
-    if (raw) return typeof fallback === 'object' ? { ...fallback, ...JSON.parse(raw) } : (JSON.parse(raw) as T);
+    if (raw) return JSON.parse(raw);
   } catch {
-    /* storage unavailable */
+    /* storage unavailable or damaged */
   }
-  return fallback;
+  return undefined;
 }
 function save(key: string, value: unknown) {
   try {
@@ -52,8 +54,11 @@ const needsSetup = (s: Settings) => s.secretQueen || s.sleeperAgent || s.mines;
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>({ s: 'home' });
-  const [settings, setSettings] = useState<Settings>(() => load(SETTINGS_KEY, DEFAULT_SETTINGS));
-  const [name, setName] = useState<string>(() => load(NAME_KEY, ''));
+  const [settings, setSettings] = useState<Settings>(() => cleanSettings(load(SETTINGS_KEY)));
+  const [name, setName] = useState<string>(() => {
+    const saved = load(NAME_KEY);
+    return typeof saved === 'string' ? saved.slice(0, 20) : '';
+  });
   const [pick, setPick] = useState<OpponentPick>({ kind: 'ai', level: 'medium' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
