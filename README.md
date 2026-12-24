@@ -1,34 +1,110 @@
+<div align="center">
+
+<img src="src/ui/pieces/wR.svg" width="52" alt=""><img src="src/ui/pieces/wN.svg" width="52" alt=""><img src="src/ui/pieces/wQ.svg" width="68" alt=""><img src="src/ui/pieces/wK.svg" width="68" alt=""><img src="src/ui/pieces/wB.svg" width="52" alt=""><img src="src/ui/pieces/wP.svg" width="52" alt="">
+
 # Chaos Chess
 
-Two chess games in one web app:
+### Chess with secrets, spies and a shrinking board.
 
-- **2 Players, Chaos rules**: chess with a collapsing board, a secret queen, sleeper agents, spy hunts and hidden mines.
-- **4 Players**: classic free-for-all chess on the 14×14 cross-shaped board.
+![React](https://img.shields.io/badge/React_19-141920?style=for-the-badge&logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-141920?style=for-the-badge&logo=typescript&logoColor=3178C6)
+![Vite](https://img.shields.io/badge/Vite_7-141920?style=for-the-badge&logo=vite&logoColor=9B8CFF)
+![WebRTC](https://img.shields.io/badge/WebRTC-141920?style=for-the-badge&logo=webrtc&logoColor=white)
+![Vitest](https://img.shields.io/badge/Vitest-141920?style=for-the-badge&logo=vitest&logoColor=6E9F18)
 
-Both modes can be played against the computer (Beginner, Intermediate or Advanced) or with friends, either on the same screen or online with a room code.
+[🎮 Game modes](#-game-modes) · [🌀 Chaos rules](#-chaos-rules) · [🚀 Quick start](#-quick-start) · [🌐 Online play](#-online-play) · [☁️ Deploy](#%EF%B8%8F-deploy-on-vercel)
 
-## Run it
+<img src="docs/screenshots/chaos-game.png" width="860" alt="A two-player chaos game showing White's secret queen, sleeper agent and two hidden mines">
+
+</div>
+
+That harmless pawn might be a queen. One of your own pawns might be working for the enemy. And in a few moves, the edge of the board is going to fall off.
+
+## 🎮 Game modes
+
+| | ⚔️ 2 players | 👑 4 players |
+| --- | --- | --- |
+| **Board** | 8×8, and shrinking | 14×14 cross |
+| **Rules** | Chess plus five chaos rules | Classic free-for-all |
+| **Goal** | Take down the enemy king | Be the last king standing |
+
+Play either mode your way:
+
+- 🤖 **Computer:** Beginner, Intermediate or Advanced
+- 🌐 **Friends online:** create a room and share its code
+- 🖥️ **Same screen:** pass one device around
+
+## 🌀 Chaos rules
+
+Switch each rule on or off before a two-player game.
+
+| Rule | What happens |
+| --- | --- |
+| 🧱 **Collapsing Board** | The outer ring falls away every 6, 8, 10 or 12 moves (8×8 → 6×6 → 4×4). It glows red for the last 2 moves. Pieces on it are lost, and a king on it loses the game. |
+| 👸 **Secret Queen** | Secretly crown one of your pieces (not the king or queen). It can make a queen move at any time, but the first one reveals it. |
+| 🕵️ **Sleeper Agent** | Secretly pick an enemy pawn. From move 10, spend a turn to wake it and it switches to your side. |
+| 🔍 **Spy Hunt** | Once per game, spend a turn to accuse one of your own pawns. If you're right, the agent is neutralized, and your opponent only finds out when waking it fails. |
+| 💣 **Hidden Mines** | Hide 2 mines on the empty middle rows of your opponent's half. An enemy piece that stops on one is destroyed. Kings disarm them instead. |
+
+<div align="center">
+<img src="docs/screenshots/secret-setup.png" width="49%" alt="Secret setup: choosing where to hide two mines">
+<img src="docs/screenshots/chaos-rules.png" width="49%" alt="Choosing an opponent and switching chaos rules on or off">
+</div>
+
+## 👑 Four-player rules
+
+<div align="center">
+<img src="docs/screenshots/four-player.png" width="760" alt="Four-player chess on a cross-shaped board">
+</div>
+
+- 🔄 Turns go clockwise: 🔴 Red → 🔵 Blue → 🟡 Yellow → 🟢 Green.
+- ♟️ Pieces move as in normal chess, with castling but no en passant.
+- ⬆️ Pawns promote to a queen on the 8th rank, just past the middle of the board.
+- ☠️ If you are checkmated or stalemated on your turn, you're out and your pieces leave the board.
+- 🏆 The last king standing wins.
+
+## 🚀 Quick start
+
+You need [Node.js](https://nodejs.org) 20.19+ or 22.12+.
 
 ```bash
+git clone https://github.com/89Abdullah21/Chaos-Chess.git
+cd Chaos-Chess
 npm install
-npm run dev      # open the printed http://localhost:5173 link
-npm test         # engine + computer-player tests
-npm run build    # production build in dist/
+npm run dev
 ```
 
-## Deploy on Vercel
+Then open the printed link, usually <http://localhost:5173>.
 
-This is a static Vite app, so no server is needed. Import the GitHub repo in Vercel and it detects Vite automatically (build command `npm run build`, output folder `dist`).
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Start the development server |
+| `npm test` | Test the rules engines and computer players |
+| `npm run build` | Type-check and build into `dist/` |
+| `npm run preview` | Preview the production build |
 
-## How online rooms work
+## 🌐 Online play
 
-- The host clicks **Create online room** and gets a 6-character code, plus an invite link (`?join=CODE`).
-- A friend pastes the code into **Have a room code?** on the home screen and clicks **Join room**.
-- Players connect browser-to-browser over WebRTC (PeerJS). The free public PeerJS server only introduces the players to each other. Game data then flows directly between browsers.
-- The host's browser runs the game and checks every move. In 2-player games each player is only sent what they're allowed to see, so the opponent's secrets stay hidden.
-- In a 4-player room, empty seats are filled by computers when the host starts. If a player drops out mid-game, a computer takes over their pieces.
+1. **Host:** pick a mode, choose **Friends online** and click **Create room**.
+2. **Share:** send your friends the 6-character code or the invite link.
+3. **Join:** friends enter the code under **Join a friend** on the home screen.
 
-The free PeerJS server can be unreliable on some networks. To use your own PeerJS server, set these variables when you build (in Vercel: Project Settings → Environment Variables):
+```mermaid
+flowchart LR
+    S(["PeerJS server"]) -. "introduces players" .-> H
+    S -. "introduces players" .-> G
+    H["Host's browser<br/>runs the game, checks every move"] <== "moves over WebRTC" ==> G["Friend's browser"]
+```
+
+- 🤫 **Secrets stay hidden.** In two-player games, the host's browser sends the guest only what they're allowed to see.
+- 🤖 **Empty seats get filled.** In four-player rooms, computers take any free seats and replace players who drop out.
+
+<details>
+<summary><b>🔧 Use your own PeerJS server</b></summary>
+
+<br>
+
+The free public PeerJS server can be unreliable on some networks. To use your own, set these variables when you build (in Vercel: Project Settings → Environment Variables):
 
 | Variable | Example |
 | --- | --- |
@@ -37,25 +113,31 @@ The free PeerJS server can be unreliable on some networks. To use your own PeerJ
 | `VITE_PEER_PATH` | `/` |
 | `VITE_PEER_SECURE` | `true` |
 
-## Chaos rules (2 players)
+</details>
 
-Each rule can be switched on or off.
+## ☁️ Deploy on Vercel
 
-- **Collapsing Board**: every N moves the outer ring disappears (8×8 → 6×6 → 4×4). The ring glows red for the last 2 moves. Pieces on it are lost, and a king on it loses the game.
-- **Secret Queen**: each player secretly crowns one piece (not the king or queen). It can make a queen move at any time, and its first queen move reveals it.
-- **Sleeper Agent**: each player secretly picks one enemy pawn. From move 10 you can use your turn to wake it, and it switches sides.
-- **Spy Hunt**: once per game, use your turn to accuse one of your own pawns. If you're right, the enemy agent is neutralized, and they only find out when waking it fails.
-- **Hidden Mines**: each player hides 2 mines on the empty middle rows of the opponent's half. An enemy piece that ends its move on one is destroyed. Kings disarm mines instead of exploding.
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/89Abdullah21/Chaos-Chess)
 
-## Four-player rules
+Chaos Chess is a static Vite app, so it needs no game server. The button deploys your own copy. You can also import the repo in Vercel, which detects the build command (`npm run build`) and output folder (`dist`).
 
-Turns go clockwise: Red, Blue, Yellow, Green. Pieces move as in normal chess, with castling but no en passant. Pawns promote to a queen on the 8th rank (just past the middle of the board). A player who is checkmated or stalemated on their turn is out, and their pieces leave the board. The last king standing wins.
+## 🗂️ Code layout
 
-## Code layout
+```text
+src/
+├── engine/    ♟️  2-player chaos rules, and views that hide the opponent's secrets
+├── engine4/   👑  4-player rules
+├── ai/        🤖  computer players, run in a Web Worker so the board stays smooth
+├── net/       🌐  room codes and peer-to-peer connections
+├── session/   🔌  one interface for local, computer and online games
+└── ui/        🎨  React screens, boards and pieces
+```
 
-- `src/engine/`: 2-player chaos rules engine, an action reducer, and per-player views that hide the opponent's secrets
-- `src/engine4/`: 4-player rules engine
-- `src/ai/`: computer players, which run in a Web Worker so the board never stutters
-- `src/net/`: room codes and peer-to-peer connections
-- `src/session/`: one interface for same-screen, vs-computer, online host and online guest games
-- `src/ui/`: React screens and boards
+## 🙏 Credits
+
+Chess pieces by **Colin M.L. Burnett**, used under the BSD license. See the [artwork credits](src/ui/pieces/CREDITS.md).
+
+<div align="center">
+<br>
+<b>Trust no pawn.</b> ♟️
+</div>
