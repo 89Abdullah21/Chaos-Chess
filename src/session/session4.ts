@@ -2,7 +2,7 @@ import { think4, type Level } from '../ai/client';
 import { ORDER, createGame4, resign4, tryMove4, type P4, type State4 } from '../engine4/engine4';
 import type { GuestMsg, HostMsg, Seat4 } from '../net/protocol';
 import type { GuestRoom, HostRoom } from '../net/room';
-import { Store } from './store';
+import { GameStore } from './timeline';
 
 export interface Snap4 {
   kind: 'local' | 'ai' | 'online';
@@ -19,7 +19,7 @@ export interface Snap4 {
   notice: string | null;
 }
 
-export interface Session4 extends Store<Snap4> {
+export interface Session4 extends GameStore<State4, Snap4> {
   move(from: number, to: number): void;
   resign(): void;
   start?(): void;
@@ -61,7 +61,7 @@ function isState4(s: unknown): s is State4 {
 export { isP4 };
 
 /** Shared engine for every session that holds the real game (local and online host). */
-abstract class Authority4 extends Store<Snap4> {
+abstract class Authority4 extends GameStore<State4, Snap4> {
   protected alive = true;
   protected game: State4 | null = null;
 
@@ -245,7 +245,7 @@ export class HostSession4 extends Authority4 implements Session4 {
 /* Online guest                                                        */
 /* ------------------------------------------------------------------ */
 
-export class GuestSession4 extends Store<Snap4> implements Session4 {
+export class GuestSession4 extends GameStore<State4, Snap4> implements Session4 {
   constructor(private room: GuestRoom, seat: P4, code: string) {
     super({
       kind: 'online',

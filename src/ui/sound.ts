@@ -1,10 +1,10 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { Cue } from './cues';
-import { render, roomEcho } from './soundbank';
 
 /*
- * Plays the game's sounds. They are worked out in the browser by soundbank.ts,
- * so there are no audio files to download.
+ * Every sound is made on the spot with the Web Audio API: a short burst of
+ * filtered noise for the "knock" of a piece on wood, plus a few soft tones.
+ * There are no audio files to download.
  */
 
 const KEY = 'chaos-chess:sound';
@@ -41,12 +41,7 @@ export function useSoundOn(): boolean {
 
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
-
-function toBuffer(c: AudioContext, data: Float32Array<ArrayBuffer>): AudioBuffer {
-  const b = c.createBuffer(1, data.length, c.sampleRate);
-  b.copyToChannel(data, 0);
-  return b;
-}
+let noise: AudioBuffer | null = null;
 
 function audio(): AudioContext | null {
   if (ctx) return ctx;
@@ -58,14 +53,11 @@ function audio(): AudioContext | null {
     return null;
   }
   master = ctx.createGain();
-  master.gain.value = 0.8;
+  master.gain.value = 0.5;
   master.connect(ctx.destination);
-  // A little of everything also goes through the room's echo.
-  const room = ctx.createConvolver();
-  room.buffer = toBuffer(ctx, roomEcho(ctx.sampleRate));
-  const wet = ctx.createGain();
-  wet.gain.value = 0.22;
-  master.connect(room).connect(wet).connect(ctx.destination);
+  noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+  const data = noise.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
   return ctx;
 }
 
@@ -78,39 +70,94 @@ if (typeof window !== 'undefined') {
   window.addEventListener('keydown', unlock, { passive: true });
 }
 
-/** Several takes of each sound, so repeated moves never sound identical. */
-const TAKES = 5;
-const takes = new Map<Cue, AudioBuffer[]>();
-let lastTake = -1;
-
-function take(c: AudioContext, name: Cue): AudioBuffer {
-  let list = takes.get(name);
-  if (!list) takes.set(name, (list = []));
-  if (list.length < TAKES) {
-    const b = toBuffer(c, render(name, c.sampleRate));
-    list.push(b);
-    return b;
-  }
-  let i = Math.floor(Math.random() * TAKES);
-  if (i === lastTake) i = (i + 1) % TAKES;
-  lastTake = i;
-  return list[i];
+/** Volume envelope: quick rise, then fade out over `dur` seconds. */
+function envelope(c: AudioContext, at: number, peak: number, dur: number, attack = 0.002): GainNode {
+  const g = c.createGain();
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(peak, at + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + attack + dur);
+  g.connect(master!);
+  return g;
 }
 
-/** How long to wait, in seconds, before the next sound of the same turn. */
-const GAP: Record<Cue, number> = {
-  move: 0.2,
-  capture: 0.25,
-  castle: 0.35,
-  promote: 0.45,
-  check: 0.4,
-  boom: 0.7,
-  collapse: 0.9,
-  special: 0.5,
-  out: 0.6,
-  start: 0.6,
-  end: 0.8,
-};
+function burst(c: AudioContext, at: number, type: BiquadFilterType, freq: number, q: number, peak: number, dur: number) {
+  const src = c.createBufferSource();
+  src.buffer = noise;
+  const f = c.createBiquadFilter();
+  f.type = type;
+  f.frequency.value = freq;
+  f.Q.value = q;
+  src.connect(f).connect(envelope(c, at, peak, dur));
+  src.start(at, Math.random() * 0.5);
+  src.stop(at + dur + 0.05);
+}
+
+function tone(c: AudioContext, at: number, type: OscillatorType, from: number, to: number, peak: number, dur: number, attack?: number) {
+  const o = c.createOscillator();
+  o.type = type;
+  o.frequency.setValueAtTime(from, at);
+  if (to !== from) o.frequency.exponentialRampToValueAtTime(to, at + dur);
+  o.connect(envelope(c, at, peak, dur, attack));
+  o.start(at);
+  o.stop(at + dur + 0.05);
+}
+
+/** A piece set down on a wooden board. */
+function knock(c: AudioContext, at: number, pitch = 1, power = 1) {
+  burst(c, at, 'bandpass', 1500 * pitch, 1.4, 0.7 * power, 0.045);
+  burst(c, at, 'bandpass', 420 * pitch, 2.5, 0.5 * power, 0.07);
+  tone(c, at, 'sine', 190 * pitch, 95 * pitch, 0.6 * power, 0.07);
+}
+
+const chime = (c: AudioContext, at: number, notes: number[], gap: number, peak = 0.16, dur = 0.32) =>
+  notes.forEach((n, i) => tone(c, at + i * gap, 'triangle', n, n, peak, dur, 0.008));
+
+/** Schedules one cue at time `at` and returns how long to wait before the next one. */
+function cue(c: AudioContext, name: Cue, at: number, pitch: number): number {
+  switch (name) {
+    case 'move':
+      knock(c, at, pitch);
+      return 0.12;
+    case 'capture':
+      knock(c, at, pitch * 1.25, 0.8);
+      burst(c, at, 'highpass', 2600, 0.7, 0.3, 0.03);
+      knock(c, at + 0.055, pitch * 0.85, 1.15);
+      return 0.18;
+    case 'castle':
+      knock(c, at, pitch);
+      knock(c, at + 0.11, pitch * 1.12, 0.9);
+      return 0.24;
+    case 'promote':
+      knock(c, at, pitch);
+      chime(c, at + 0.05, [659, 880, 1319], 0.075);
+      return 0.36;
+    case 'check':
+      knock(c, at, pitch);
+      chime(c, at + 0.03, [988, 784], 0.09, 0.18, 0.2);
+      return 0.3;
+    case 'boom':
+      burst(c, at, 'lowpass', 500, 0.8, 1.1, 0.55);
+      burst(c, at, 'bandpass', 2200, 0.6, 0.35, 0.09);
+      tone(c, at, 'sine', 130, 38, 0.9, 0.5);
+      return 0.4;
+    case 'collapse':
+      burst(c, at, 'lowpass', 180, 1, 0.9, 0.8);
+      tone(c, at, 'sine', 70, 42, 0.5, 0.8, 0.05);
+      return 0.4;
+    case 'special':
+      chime(c, at, [523, 784], 0.1, 0.14, 0.4);
+      return 0.25;
+    case 'out':
+      chime(c, at, [392, 294], 0.14, 0.16, 0.4);
+      return 0.3;
+    case 'start':
+      chime(c, at, [523, 659], 0.11, 0.13, 0.3);
+      return 0.3;
+    case 'end':
+      chime(c, at, [523, 659, 784], 0.13, 0.15, 0.7);
+      return 0.5;
+  }
+}
 
 /** Plays the cues one after another. `self` false gives the opponent's moves a slightly lower knock. */
 export function play(cues: Cue[], self = true) {
@@ -123,14 +170,7 @@ export function play(cues: Cue[], self = true) {
     return;
   }
   let at = c.currentTime + 0.01;
-  for (const name of cues) {
-    const src = c.createBufferSource();
-    src.buffer = take(c, name);
-    src.playbackRate.value = self ? 1 : 0.94;
-    src.connect(master!);
-    src.start(at);
-    at += GAP[name];
-  }
+  for (const name of cues) at += cue(c, name, at, self ? 1 : 0.88);
 }
 
 /**

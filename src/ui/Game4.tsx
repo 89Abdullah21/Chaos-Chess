@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { LEVEL_LABEL } from '../ai/client';
 import {
   NAMES,
@@ -15,7 +15,9 @@ import { useStore } from '../session/store';
 import { Board4 } from './Board4';
 import { FlagIcon, FlipIcon, HomeIcon, MuteIcon, SoundIcon } from './icons';
 import { cues4 } from './cues';
-import { setSoundOn, useGameSounds, useSoundOn } from './sound';
+import { play, setSoundOn, useGameSounds, useSoundOn } from './sound';
+import { MoveTable, ReplayBar, useReplay } from './Replay';
+import { moveNumberAt, rows4 } from './moveRows';
 import { FourPlayerRules } from './HowToPlay';
 import { Modal } from './Modal';
 
@@ -50,11 +52,24 @@ export function Game4({
   const [dialog, setDialog] = useState<'resign' | 'menu' | 'help' | null>(null);
   const [overOpen, setOverOpen] = useState(true);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const logRef = useRef<HTMLDivElement>(null);
   const soundOn = useSoundOn();
   const myColor = snap.me;
   const selfMoved = useCallback((before: State4) => local || before.turn === myColor, [local, myColor]);
   useGameSounds(state, cues4, selfMoved);
+
+  // The board can show any earlier position; the game itself carries on underneath.
+  const positions = session.positions;
+  const replay = useReplay(positions.length, (from, to) => {
+    setSelected(null);
+    setOverOpen(false);
+    if (to === from + 1) play(cues4(positions[from], positions[to]), selfMoved(positions[from]));
+    else play(['move']);
+  });
+  const live = replay.live;
+  const shown = live ? state : positions[replay.index];
+  const canPlay = canAct && live;
+  const rows = useMemo(() => rows4(state.log, positions), [state.log, positions]);
+  const moveNo = moveNumberAt(rows, replay.index);
 
   useEffect(() => setSelected(null), [state.ply, turn]);
   useEffect(() => {
@@ -76,11 +91,7 @@ export function Game4({
     }
   }, [snap.notice]);
 
-  useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' });
-  }, [state.log.length]);
-
-  const moves = useMemo(() => (selected !== null && canAct ? legalMoves4(state, selected) : []), [state, selected, canAct]);
+  const moves = useMemo(() => (selected !== null && canPlay ? legalMoves4(state, selected) : []), [state, selected, canPlay]);
   const targets = useMemo(() => {
     const m = new Map<number, 'move' | 'capture'>();
     moves.forEach((mv) => m.set(mv.to, state.board[mv.to] ? 'capture' : 'move'));
@@ -90,19 +101,19 @@ export function Game4({
   const marks = useMemo(() => {
     const m = new Map<number, string[]>();
     const add = (sq: number, c: string) => m.set(sq, [...(m.get(sq) ?? []), c]);
-    if (state.lastMove) {
-      add(state.lastMove.from, 'last');
-      add(state.lastMove.to, 'last');
+    if (shown.lastMove) {
+      add(shown.lastMove.from, 'last');
+      add(shown.lastMove.to, 'last');
     }
     for (const c of ORDER) {
-      if (state.alive[c] && inCheck4(state, c)) add(kingSq4(state.board, c), 'check');
+      if (shown.alive[c] && inCheck4(shown, c)) add(kingSq4(shown.board, c), 'check');
     }
     return m;
-  }, [state]);
+  }, [shown]);
 
   const onSquare = useCallback(
     (sq: number) => {
-      if (!canAct) return;
+      if (!canPlay) return;
       if (selected !== null && moves.some((m) => m.to === sq)) {
         session.move(selected, sq);
         setSelected(null);
@@ -112,7 +123,7 @@ export function Game4({
       if (p && p.color === turn) setSelected(sq === selected ? null : sq);
       else setSelected(null);
     },
-    [canAct, selected, moves, state.board, turn, session],
+    [canPlay, selected, moves, state.board, turn, session],
   );
 
   const score = (c: P4) => state.captured[c].reduce((n, p) => n + POINTS[p.kind], 0);
@@ -147,7 +158,7 @@ export function Game4({
           ))}
         </div>
         <Board4
-          board={state.board}
+          board={shown.board}
           bottom={bottom}
           selected={selected}
           targets={targets}
@@ -200,18 +211,11 @@ export function Game4({
           </div>
 
           <div className="card log-card">
-            <div className="log" ref={logRef}>
-              {state.log.length === 0 && <span className="muted small">Moves will appear here.</span>}
-              {state.log.map((e, i) => (
-                <div key={i} className={`log-entry${e.special ? ' special' : ''}`}>
-                  <span className={`turn-dot dot4-${e.color} xs`} />
-                  <span>{e.text}</span>
-                </div>
-              ))}
-            </div>
+            <MoveTable rows={rows} colors={ORDER} replay={replay} />
           </div>
-
         </div>
+
+        <ReplayBar replay={replay} moveNo={moveNo} backLabel={over ? 'Final position' : !local && canAct ? 'Back to your move' : 'Back to game'} />
 
         <div className="toolbar">
           <button
@@ -282,7 +286,7 @@ export function Game4({
       )}
       {over && overOpen && !dialog && (
         <Modal onClose={() => setOverOpen(false)}>
-          <span className="eyebrow">Game over</span>
+          <span className="eyebrow results">Game over</span>
           <h2 className="result-title">{title}</h2>
           <p className="muted">{state.result!.reason}</p>
           <div className="final-standings">
@@ -304,7 +308,7 @@ export function Game4({
             </p>
           )}
           <div className="modal-actions">
-            <button className="btn ghost" onClick={() => setOverOpen(false)}>View board</button>
+            <button className="btn ghost" onClick={() => setOverOpen(false)}>Review game</button>
             <button className="btn ghost" onClick={onMenu}>Main menu</button>
             <button
               className="btn primary"

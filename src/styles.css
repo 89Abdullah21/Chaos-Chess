@@ -274,6 +274,7 @@ p {
   .panel-head,
   .panel-body,
   .panel-actions,
+  .replay-bar,
   .toolbar {
     width: var(--board);
   }
@@ -292,10 +293,12 @@ p {
     overflow: visible;
   }
   .panel-actions,
+  .replay-bar,
   .toolbar {
     order: 1;
   }
   .panel-body > .log-card {
+    order: -1;
     flex: none;
     height: 200px;
   }
@@ -841,19 +844,88 @@ p {
   font-variant-numeric: tabular-nums;
   scrollbar-width: thin;
 }
-.log-entry {
-  display: flex;
+.move-row {
+  display: grid;
+  grid-template-columns: 30px repeat(2, minmax(0, 1fr));
+  gap: 2px 4px;
   align-items: center;
-  gap: 8px;
 }
-.log-entry.special {
-  color: #c8c0ff;
-  font-style: italic;
+.moves-4 .move-row {
+  grid-template-columns: 26px repeat(4, minmax(0, 1fr));
 }
-.log-num {
-  width: 26px;
+.move-no,
+.move-cell,
+.move-note {
+  border: none;
+  background: none;
+  padding: 4px 8px;
+  border-radius: 6px;
+  text-align: left;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.move-no {
+  padding: 4px 0;
   color: var(--muted);
   font-size: 12px;
+}
+.move-cell {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.moves-4 .move-cell {
+  padding: 4px;
+  font-size: 12px;
+  letter-spacing: -0.02em;
+}
+.moves-4 .by-r {
+  color: #f08a84;
+}
+.moves-4 .by-b {
+  color: #86b6f2;
+}
+.moves-4 .by-y {
+  color: #ecca69;
+}
+.moves-4 .by-g {
+  color: #7fd09a;
+}
+.move-note {
+  grid-column: 2 / -1;
+  color: #c8c0ff;
+  font-size: 12.5px;
+}
+.move-no:hover,
+.move-cell:hover,
+.move-note:hover {
+  background: var(--surface-2);
+}
+.move-cell[aria-current],
+.move-note[aria-current] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.move-no:focus-visible,
+.move-cell:focus-visible,
+.move-note:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.replay-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+}
+.step-btn {
+  width: 40px;
+  height: 36px;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--text);
 }
 
 .toolbar {
@@ -1779,5 +1851,41 @@ p {
   }
   .opponent .rule-short {
     display: none;
+  }
+}
+
+/* Short windows: a compact side panel, so the move table stays in view. */
+@media (max-height: 760px) and (min-width: 1001px) {
+  .panel,
+  .panel-body {
+    gap: 8px;
+  }
+  .panel .card:not(.players, .log-card, .step-card) {
+    padding: 8px 12px;
+  }
+  .collapse-card .bar {
+    display: none;
+  }
+  .secrets-card {
+    gap: 8px;
+  }
+  .secret-toggle {
+    height: 32px;
+  }
+  .secret-list {
+    gap: 3px;
+    font-size: 13px;
+  }
+  .btn.action {
+    padding: 5px 10px;
+  }
+  .captures {
+    order: 2;
+  }
+  .player-row {
+    padding-block: 5px;
+  }
+  .log {
+    padding-block: 8px;
   }
 }

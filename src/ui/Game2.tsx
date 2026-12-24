@@ -40,7 +40,9 @@ import {
 import { Modal } from './Modal';
 import { PieceGlyph } from './PieceGlyph';
 import { cues2 } from './cues';
-import { setSoundOn, useGameSounds, useSoundOn } from './sound';
+import { play, setSoundOn, useGameSounds, useSoundOn } from './sound';
+import { MoveTable, ReplayBar, useReplay } from './Replay';
+import { moveNumberAt, rows2 } from './moveRows';
 
 type Dialog =
   | { kind: 'agent' }
@@ -57,6 +59,8 @@ interface Toast {
 }
 
 let toastId = 0;
+const COLORS = ['w', 'b'];
+const NO_EFFECTS: BoardEffect[] = [];
 
 export function Game2({
   session,
@@ -88,11 +92,25 @@ export function Game2({
   const [effects, setEffects] = useState<BoardEffect[]>([]);
   const [flipped, setFlipped] = useState(snap.me === 'b');
   const [overOpen, setOverOpen] = useState(true);
-  const logRef = useRef<HTMLDivElement>(null);
   const lastTurn = useRef(turn);
   const soundOn = useSoundOn();
   const selfMoved = useCallback((before: GameState) => local || before.turn === me, [local, me]);
   useGameSounds(state, cues2, selfMoved);
+
+  // The board can show any earlier position; the game itself carries on underneath.
+  const positions = session.positions;
+  const replay = useReplay(positions.length, (from, to) => {
+    setSelected(null);
+    setAccusing(false);
+    setOverOpen(false);
+    if (to === from + 1) play(cues2(positions[from], positions[to]), selfMoved(positions[from]));
+    else play(['move']);
+  });
+  const live = replay.live;
+  const shown = live ? state : positions[replay.index];
+  const canPlay = myTurn && live;
+  const rows = useMemo(() => rows2(state.log, positions), [state.log, positions]);
+  const moveNo = moveNumberAt(rows, replay.index);
 
   // New turn: clear selections; in same-screen games, hide the previous player's secrets.
   useEffect(() => {
@@ -130,10 +148,6 @@ export function Game2({
   }, [state.eventSeq, state.events]);
 
   useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' });
-  }, [state.log.length]);
-
-  useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setSelected(null);
@@ -156,8 +170,8 @@ export function Game2({
   /* ---------------- derived board decorations ---------------- */
 
   const moves = useMemo(
-    () => (selected !== null && myTurn ? legalMoves(state, selected, showSecrets) : []),
-    [state, selected, showSecrets, myTurn],
+    () => (selected !== null && canPlay ? legalMoves(state, selected, showSecrets) : []),
+    [state, selected, showSecrets, canPlay],
   );
 
   const targets = useMemo(() => {
@@ -171,20 +185,21 @@ export function Game2({
 
   const accusable = useMemo(() => (accusing ? accusablePieces(state) : []), [accusing, state]);
   const check = !over && inCheck(state);
-  const warning = !over && collapseWarning(state);
+  const shownCheck = !shown.result && inCheck(shown);
+  const warning = !shown.result && collapseWarning(shown);
 
   const marks = useMemo(() => {
     const m = new Map<number, string[]>();
     const add = (sq: number, c: string) => m.set(sq, [...(m.get(sq) ?? []), c]);
-    if (state.lastMove) {
-      add(state.lastMove.from, 'last');
-      add(state.lastMove.to, 'last');
+    if (shown.lastMove) {
+      add(shown.lastMove.from, 'last');
+      add(shown.lastMove.to, 'last');
     }
-    if (warning) for (let sq = 0; sq < 64; sq++) if (isEdge(state, sq)) add(sq, 'doomed');
-    if (check) add(kingSquare(state.board, turn), 'check');
+    if (warning) for (let sq = 0; sq < 64; sq++) if (isEdge(shown, sq)) add(sq, 'doomed');
+    if (shownCheck) add(kingSquare(shown.board, shown.turn), 'check');
     accusable.forEach((sq) => add(sq, 'eligible'));
     return m;
-  }, [state, warning, check, turn, accusable]);
+  }, [shown, warning, shownCheck, accusable]);
 
   const revealFor: Color[] = over ? ['w', 'b'] : showSecrets ? [me] : [];
   const revealKey = revealFor.join();
@@ -194,28 +209,28 @@ export function Game2({
     const add = (sq: number, x: Badge) => b.set(sq, [...(b.get(sq) ?? []), x]);
     for (const c of revealKey ? (revealKey.split(',') as Color[]) : []) {
       const suffix = over && c === 'b' ? '-b' : '';
-      state.board.forEach((p, sq) => {
+      shown.board.forEach((p, sq) => {
         if (!p) return;
         if (p.color === c && p.secretQueen && !p.revealed) add(sq, `crown${suffix}` as Badge);
-        const a = state.agents[c];
+        const a = shown.agents[c];
         if (a.targetId === p.id && a.status !== 'active') add(sq, `agent${suffix}` as Badge);
-        const acc = state.accused[c];
+        const acc = shown.accused[c];
         if (!over && acc && acc.pieceId === p.id) add(sq, acc.correct ? 'caught' : 'cleared');
       });
     }
     return b;
-  }, [state, revealKey, over]);
+  }, [shown, revealKey, over]);
 
   const visibleMines = useMemo(
-    () => state.mines.filter((m) => revealKey.includes(m.owner)),
-    [state.mines, revealKey],
+    () => shown.mines.filter((m) => revealKey.includes(m.owner)),
+    [shown.mines, revealKey],
   );
 
   /* ---------------- interactions ---------------- */
 
   const onSquare = useCallback(
     (sq: number) => {
-      if (!myTurn) return;
+      if (!canPlay) return;
       if (accusing) {
         if (accusable.includes(sq)) setDialog({ kind: 'accuse', sq });
         return;
@@ -235,18 +250,18 @@ export function Game2({
       if (p && p.color === me) setSelected(sq === selected ? null : sq);
       else setSelected(null);
     },
-    [myTurn, accusing, accusable, state, selected, moves, me, session],
+    [canPlay, accusing, accusable, state, selected, moves, me, session],
   );
 
   /* ---------------- panel data ---------------- */
 
   const avail = agentAvailability(state, me);
-  const collapseIn = pliesToCollapse(state);
-  const size = state.hi - state.lo + 1;
+  const collapseIn = pliesToCollapse(shown);
+  const size = shown.hi - shown.lo + 1;
   const period = settings.shrinkEvery * 2;
   const collapseProgress = collapseIn === null ? 1 : 1 - collapseIn / period;
   const collapseMoves = collapseIn === null ? null : Math.ceil(collapseIn / 2);
-  const mySecrets = secretSummary(state, me);
+  const mySecrets = secretSummary(shown, me);
   const oppLabel = snap.kind === 'ai' ? `Computer (${LEVEL_LABEL[snap.level!]})` : snap.oppName ?? 'Opponent';
 
   // When a host leaves, the guest never learns what the host was hiding.
@@ -282,16 +297,16 @@ export function Game2({
           ))}
         </div>
         <Board
-          board={state.board}
-          lo={state.lo}
-          hi={state.hi}
+          board={shown.board}
+          lo={shown.lo}
+          hi={shown.hi}
           flipped={flipped}
           selected={selected}
           targets={targets}
           marks={marks}
           badges={badges}
           mines={visibleMines}
-          effects={effects}
+          effects={live ? effects : NO_EFFECTS}
           dimPieces={accusing}
           onSquare={onSquare}
         />
@@ -372,7 +387,7 @@ export function Game2({
                   {settings.sleeperAgent && (
                     <button
                       className="btn action"
-                      disabled={!myTurn || avail !== 'ready' || accusing}
+                      disabled={!canPlay || avail !== 'ready' || accusing}
                       onClick={() => setDialog({ kind: 'agent' })}
                     >
                       {avail === 'locked' ? <LockIcon size={16} /> : <AgentIcon size={16} />}
@@ -393,7 +408,7 @@ export function Game2({
                   {settings.spyHunt && (
                     <button
                       className={`btn action${accusing ? ' on' : ''}`}
-                      disabled={!myTurn || (!accusing && !canAccuse(state, me))}
+                      disabled={!canPlay || (!accusing && !canAccuse(state, me))}
                       onClick={() => {
                         setAccusing((v) => !v);
                         setSelected(null);
@@ -419,18 +434,18 @@ export function Game2({
               <div className="capture-row" key={c}>
                 <span className={`turn-dot dot-${c} sm`} />
                 <div className="capture-glyphs">
-                  {state.captured[c].length === 0 && <span className="muted small">No captures</span>}
-                  {state.captured[c].map((p, i) => (
+                  {shown.captured[c].length === 0 && <span className="muted small">No captures</span>}
+                  {shown.captured[c].map((p, i) => (
                     <PieceGlyph key={i} kind={p.kind} color={p.color} className="mini" />
                   ))}
                 </div>
               </div>
             ))}
-            {state.voided.length > 0 && (
+            {shown.voided.length > 0 && (
               <div className="capture-row">
                 <CollapseIcon size={14} className="muted" />
                 <div className="capture-glyphs">
-                  {state.voided.map((p, i) => (
+                  {shown.voided.map((p, i) => (
                     <PieceGlyph key={i} kind={p.kind} color={p.color} className="mini" />
                   ))}
                 </div>
@@ -439,19 +454,11 @@ export function Game2({
           </div>
 
           <div className="card log-card">
-            <div className="log" ref={logRef}>
-              {state.log.length === 0 && <span className="muted small">Moves will appear here.</span>}
-              {state.log.map((e, i) => (
-                <div key={i} className={`log-entry${e.special ? ' special' : ''}`}>
-                  <span className="log-num">{Math.floor(e.ply / 2) + 1}.</span>
-                  <span className={`turn-dot dot-${e.color} xs`} />
-                  <span>{e.text}</span>
-                </div>
-              ))}
-            </div>
+            <MoveTable rows={rows} colors={COLORS} replay={replay} />
           </div>
-
         </div>
+
+        <ReplayBar replay={replay} moveNo={moveNo} backLabel={over ? 'Final position' : !local && myTurn ? 'Back to your move' : 'Back to game'} />
 
         <div className="toolbar">
           <button className="icon-btn" title="Flip board" onClick={() => setFlipped((f) => !f)}>
@@ -620,7 +627,7 @@ export function Game2({
 
       {over && overOpen && !dialog && !snap.privateMsg && (
         <Modal onClose={() => setOverOpen(false)} wide>
-          <span className="eyebrow">Game over · move {fullMove(state)}</span>
+          <span className="eyebrow results">Game over · move {fullMove(state)}</span>
           <h2 className="result-title">{resultTitle(state, snap.me)}</h2>
           <p className="muted">{state.result!.reason}</p>
           {anySecrets && (
@@ -653,7 +660,7 @@ export function Game2({
             </p>
           )}
           <div className="modal-actions">
-            <button className="btn ghost" onClick={() => setOverOpen(false)}>View board</button>
+            <button className="btn ghost" onClick={() => setOverOpen(false)}>Review game</button>
             <button className="btn ghost" onClick={onMenu}>Main menu</button>
             {snap.matched && (
               <button className={`btn${snap.oppConnected ? '' : ' primary'}`} onClick={onNewOpponent}>New opponent</button>

@@ -6,7 +6,7 @@ import { cleanSettings, isGameState } from '../engine/validate';
 import type { Color, GameState, Settings, SetupChoice } from '../engine/types';
 import type { GuestMsg, HostMsg } from '../net/protocol';
 import type { GuestRoom, HostRoom } from '../net/room';
-import { Store } from './store';
+import { GameStore } from './timeline';
 
 export interface Snap2 {
   kind: 'local' | 'ai' | 'online';
@@ -32,7 +32,7 @@ export interface Snap2 {
   oppReady: boolean;
 }
 
-export interface Session2 extends Store<Snap2> {
+export interface Session2 extends GameStore<GameState, Snap2> {
   dispatch(a: Action): void;
   submitSetup(choice: SetupChoice): void;
   offerDraw(): void;
@@ -88,7 +88,7 @@ const FRESH = {
 /* Same screen, or against the computer                                */
 /* ------------------------------------------------------------------ */
 
-export class LocalSession2 extends Store<Snap2> implements Session2 {
+export class LocalSession2 extends GameStore<GameState, Snap2> implements Session2 {
   private full: GameState;
   private alive = true;
 
@@ -145,7 +145,7 @@ export class LocalSession2 extends Store<Snap2> implements Session2 {
 /* Online — host (plays White, runs the rules)                         */
 /* ------------------------------------------------------------------ */
 
-export class HostSession2 extends Store<Snap2> implements Session2 {
+export class HostSession2 extends GameStore<GameState, Snap2> implements Session2 {
   private full: GameState | null = null;
   private guest: string | null = null;
   private mine: SetupChoice | null = null;
@@ -304,7 +304,7 @@ export class HostSession2 extends Store<Snap2> implements Session2 {
 /* Online — guest (plays Black)                                        */
 /* ------------------------------------------------------------------ */
 
-export class GuestSession2 extends Store<Snap2> implements Session2 {
+export class GuestSession2 extends GameStore<GameState, Snap2> implements Session2 {
   constructor(private room: GuestRoom, settings: Settings, hostName: string, code: string, matched = false) {
     super({ ...base(settings), kind: 'online', me: 'b', phase: 'setup', code, role: 'guest', oppName: hostName, matched });
     room.onMessage = (raw) => this.onHost(raw as HostMsg);
