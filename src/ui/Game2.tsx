@@ -43,7 +43,7 @@ import { PieceGlyph } from './PieceGlyph';
 import { cues2 } from './cues';
 import { play, setSoundOn, useGameSounds, useSoundOn } from './sound';
 import { Chat } from './Chat';
-import { CallButton, VoiceBar } from './Voice';
+import { VoiceBar } from './Voice';
 import { MoveTable, ReplayBar, useReplay } from './Replay';
 import { moveNumberAt, rows2 } from './moveRows';
 
@@ -351,7 +351,6 @@ export function Game2({
           <span className="muted small">
             {snap.kind === 'online' && !snap.matched ? `Room ${snap.code} · ` : snap.kind !== 'local' ? `vs ${oppLabel} · ` : ''}Move {fullMove(state)}
           </span>
-          {session.voice && <CallButton voice={session.voice} disabled={!snap.oppConnected} />}
         </div>
 
         {!resultsOpen && voiceBar}
@@ -370,7 +369,7 @@ export function Game2({
             <Chat
               messages={snap.chat}
               title={`Chat with ${snap.oppName ?? 'your opponent'}`}
-              mutedNote={`You won’t get messages or calls from ${snap.oppName ?? 'your opponent'}.`}
+              mutedNote={`You won’t get messages from ${snap.oppName ?? 'your opponent'}.`}
               offline={snap.oppConnected ? null : `${snap.oppName ?? 'Your opponent'} is no longer connected.`}
               muted={snap.chatMuted}
               onSend={(text) => session.sendChat?.(text) ?? false}

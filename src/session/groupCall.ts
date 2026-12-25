@@ -2,11 +2,13 @@ import { ORDER, type P4 } from '../engine4/engine4';
 import { limiter } from './chat';
 import { Store } from './store';
 import type { RelayVoice } from '../voice/relayAudio';
-import { VoiceLink, browserVoice, micProblem, type LinkMsg, type Path, type VoiceDeps } from './voiceLink';
+import { MIC_LOST, Mic } from './mic';
+import { LastingLink, browserVoice, type AttemptMsg, type Path, type VoiceDeps } from './voiceLink';
 
 /**
- * Voice for a 4-player room. Players drop in and out; everyone who is in is
- * connected to everyone else who is: directly where their networks allow it,
+ * Voice for a 4-player room. It starts by itself with the game and lasts until
+ * the player leaves; each can turn off their own microphone, and their speaker.
+ * Everyone who is in is connected to everyone else who is: directly where their networks allow it,
  * through the relay where they do not. The host keeps the list of who is in and
  * passes set-up messages along, but the voices never go through it.
  *
@@ -17,11 +19,11 @@ export type ToHub =
   | { k: 'join' }
   | { k: 'leave' }
   /** `a` and `b` are the sender's and receiver's visit numbers. */
-  | { k: 'signal'; to: P4; a: number; b: number; s: LinkMsg };
+  | { k: 'signal'; to: P4; a: number; b: number; s: AttemptMsg };
 
 export type FromHub =
   | { k: 'members'; list: { c: P4; id: number }[] }
-  | { k: 'signal'; from: P4; a: number; b: number; s: LinkMsg };
+  | { k: 'signal'; from: P4; a: number; b: number; s: AttemptMsg };
 
 const isP4 = (x: unknown): x is P4 => (ORDER as unknown[]).includes(x);
 const isRec = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
@@ -82,81 +84,101 @@ export class VoiceHub {
 export interface GroupSnap {
   status: 'off' | 'opening' | 'joining' | 'in';
   micOn: boolean;
+  speakerOn: boolean;
   /** Everyone in the call, this player included. */
   members: P4[];
-  /** How the connection to each of the others is doing. */
+  /** How the connection to each of the others is doing. One that failed is tried again after a while. */
   peers: Partial<Record<P4, 'connecting' | 'live' | 'failed'>>;
   /** How the sound is travelling to and from each of the others who is connected. */
   paths: Partial<Record<P4, Path>>;
   note: string | null;
 }
 
+/** How long the host gets to answer before being asked again. */
 const JOIN_MS = 10_000;
 
 export class GroupCall extends Store<GroupSnap> {
-  private stream: MediaStream | null = null;
+  private mic: Mic;
   private relay: RelayVoice | null = null;
-  /** Lets go of the relay connection that is kept ready while this player is not in the call. */
+  /** Lets go of the relay connection that is kept ready until the voice chat starts. */
   private cool: (() => void) | null = null;
   private closed = false;
-  private links = new Map<P4, { mine: number; theirs: number; link: VoiceLink }>();
+  private links = new Map<P4, { mine: number; theirs: number; link: LastingLink }>();
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private round = 0;
 
   constructor(
     private me: P4,
     private send: (m: ToHub) => void,
     private deps: VoiceDeps = browserVoice,
   ) {
-    super({ status: 'off', micOn: true, members: [], peers: {}, paths: {}, note: null });
+    super({ status: 'off', micOn: true, speakerOn: true, members: [], peers: {}, paths: {}, note: null });
+    this.mic = new Mic(deps, () => this.set({ micOn: false, note: MIC_LOST }));
     this.standby();
   }
 
-  async join() {
-    if (this.snap.status !== 'off' || this.closed) return;
-    const round = ++this.round;
+  /** The game has started. Does nothing if voice is on already, as in a rematch. */
+  async start() {
+    if (this.snap.status !== 'off' || this.closed || this.deps.possible?.() === false) return;
     this.set({ status: 'opening', note: null });
-    let stream: MediaStream;
-    try {
-      stream = await this.deps.mic();
-    } catch (e) {
-      if (round === this.round) this.set({ status: 'off', note: micProblem(e) });
-      return;
-    }
-    if (round !== this.round) {
-      stream.getTracks().forEach((t) => t.stop());
-      return;
-    }
-    this.stream = stream;
+    const problem = await this.mic.open();
+    if (problem === undefined) return;
+    // Without a microphone, this player can still listen.
+    if (problem) this.set({ micOn: false, note: problem });
     // It takes over the connection that was kept ready.
-    this.relay = this.deps.relay?.(ORDER.indexOf(this.me), ORDER.length, stream) ?? null;
+    this.relay = this.deps.relay?.(ORDER.indexOf(this.me), ORDER.length, this.mic.stream) ?? null;
+    this.relay?.speaker(this.snap.speakerOn);
     this.standby();
-    this.timer = setTimeout(() => this.leave('Couldn’t join voice. Please try again.'), JOIN_MS);
     this.set({ status: 'joining' });
+    this.askIn();
+  }
+
+  private askIn() {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.askIn(), JOIN_MS);
     this.send({ k: 'join' });
   }
 
-  leave(note: string | null = null) {
+  /** This player is leaving the game, or has nobody left to talk to. */
+  leave() {
     const { status, members } = this.snap;
     if (status === 'off') return;
-    this.hangUp(note, members.filter((c) => c !== this.me));
+    this.hangUp(members.filter((c) => c !== this.me));
     if (status !== 'opening') this.send({ k: 'leave' });
   }
 
   /** The room is gone: end everything on this side. */
   drop() {
-    this.hangUp(null, []);
+    this.hangUp([]);
   }
 
-  /** The game is over for this player: end the call and let go of the relay. */
+  /** The game is over for this player: end voice and let go of the relay. */
   close() {
     this.closed = true;
     this.drop();
   }
 
-  setMic(on: boolean) {
-    this.stream?.getAudioTracks().forEach((t) => (t.enabled = on));
-    this.set({ micOn: on });
+  /** Turning it on without a microphone asks for one again. */
+  async setMic(on: boolean) {
+    if (!on || !this.joined() || this.mic.stream) {
+      this.mic.set(on);
+      this.set({ micOn: on, note: null });
+      return;
+    }
+    if (this.mic.asking) return;
+    this.mic.set(true);
+    const problem = await this.mic.open();
+    if (problem === undefined) return;
+    this.set({ micOn: !problem, note: problem });
+    if (problem) return;
+    this.relay?.mic(this.mic.stream!);
+    for (const { link } of this.links.values()) link.restart();
+  }
+
+  /** Hear the others, or not. They are not told. */
+  setSpeaker(speakerOn: boolean) {
+    this.set({ speakerOn });
+    this.relay?.speaker(speakerOn);
+    for (const { link } of this.links.values()) link.setSpeaker(speakerOn);
   }
 
   clearNote() {
@@ -175,23 +197,25 @@ export class GroupCall extends Store<GroupSnap> {
     }
   }
 
-  private hangUp(note: string | null, members: P4[]) {
-    this.round++;
+  private joined() {
+    return this.snap.status === 'joining' || this.snap.status === 'in';
+  }
+
+  private hangUp(members: P4[]) {
     clearTimeout(this.timer);
     for (const { link } of this.links.values()) link.close();
     this.links.clear();
     this.relay?.close();
     this.relay = null;
-    this.stream?.getTracks().forEach((t) => t.stop());
-    this.stream = null;
+    this.mic.close();
     this.standby();
-    this.set({ status: 'off', micOn: true, members, peers: {}, paths: {}, note });
+    this.set({ status: 'off', micOn: true, speakerOn: true, members, peers: {}, paths: {}, note: null });
   }
 
   /**
-   * While not in the call, keep a connection to the relay ready. A new connection
-   * can take the relay many seconds to start passing sound; one opened when the
-   * game began has long settled by the time anyone joins the call.
+   * Until voice starts, keep a connection to the relay ready. A new connection
+   * can take the relay many seconds to start passing sound; one opened with the
+   * room has long settled by the time the game begins.
    */
   private standby() {
     if (!this.closed && !this.relay) this.cool ??= this.deps.prepare?.(ORDER.indexOf(this.me), ORDER.length) ?? null;
@@ -205,6 +229,8 @@ export class GroupCall extends Store<GroupSnap> {
     const paths = { ...this.snap.paths };
     if (path) paths[c] = path;
     else delete paths[c];
+    // One that failed keeps saying so while it is tried again.
+    if (state === 'connecting' && this.snap.peers[c] === 'failed') state = 'failed';
     this.set({ peers: { ...this.snap.peers, [c]: state }, paths });
   }
 
@@ -212,8 +238,8 @@ export class GroupCall extends Store<GroupSnap> {
   private sync(list: { c: P4; id: number }[]) {
     const members = ORDER.filter((c) => list.some((x) => x.c === c));
     const mine = list.find((x) => x.c === this.me)?.id;
-    if (!this.stream || mine === undefined) {
-      // Out of the call, or the list was sent before the host heard we joined.
+    if (!this.joined() || mine === undefined) {
+      // Not in it, or the list was sent before the host heard we joined.
       this.set({ members: members.filter((c) => c !== this.me) });
       return;
     }
@@ -234,14 +260,13 @@ export class GroupCall extends Store<GroupSnap> {
     }
     this.set({ status: 'in', members, peers, paths });
     for (const { c, id } of fresh) {
-      const link = new VoiceLink(
+      const link = new LastingLink(
         // Whoever sits earlier in the turn order makes the offer.
         ORDER.indexOf(this.me) < ORDER.indexOf(c),
-        this.stream,
+        () => ({ stream: this.mic.stream, relay: this.relay, speakerOn: this.snap.speakerOn }),
         (s) => this.send({ k: 'signal', to: c, a: mine, b: id, s }),
         this.deps,
-        { path: (p) => this.peer(c, p ? 'live' : 'connecting', p), fail: () => this.peer(c, 'failed') },
-        this.relay,
+        { path: (p) => this.peer(c, p ? 'live' : 'connecting', p), trouble: () => this.peer(c, 'failed') },
         ORDER.indexOf(c),
       );
       this.links.set(c, { mine, theirs: id, link });

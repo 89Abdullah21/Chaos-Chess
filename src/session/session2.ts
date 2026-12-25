@@ -50,7 +50,7 @@ export interface Session2 extends GameStore<GameState, Snap2> {
   sendChat?(text: string): boolean;
   readChat?(): void;
   muteChat?(muted: boolean): void;
-  /** Online only. Lasts through rematches, like the chat. */
+  /** Online only. Starts with the game and lasts through rematches. */
   voice?: VoiceCall;
   clearPrivate(): void;
   leave(): void;
@@ -166,7 +166,6 @@ abstract class OnlineSession2 extends GameStore<GameState, Snap2> {
   readonly voice = new VoiceCall(
     this.snap.role === 'host',
     (v) => this.transmit({ t: 'voice', v }),
-    () => this.snap.chatMuted,
     roomVoice(this.snap.code!),
   );
 
@@ -314,6 +313,7 @@ export class HostSession2 extends OnlineSession2 implements Session2 {
     this.full = createGame(this.snap.settings, { w: this.mine, b: this.theirs });
     this.set({ phase: 'game' });
     this.publish();
+    void this.voice.start();
   }
 
   private publish() {
@@ -403,6 +403,7 @@ export class GuestSession2 extends OnlineSession2 implements Session2 {
           phase: 'game',
           drawOffer: m.state.result ? 'none' : this.snap.drawOffer,
         });
+        void this.voice.start();
         break;
       case 'private': {
         const tone = m.msg?.tone;

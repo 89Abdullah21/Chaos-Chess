@@ -28,8 +28,9 @@ export interface Session4 extends GameStore<State4, Snap4> {
   start?(): void;
   /** Online only: the host starts another game; a guest asks the host for one. */
   requestRematch?(): void;
-  /** Online only. Both last through the lobby, the game and rematches. */
+  /** Online only. Lasts through the lobby, the game and rematches. */
   chat?: RoomChat;
+  /** Online only. Starts with the game and lasts through rematches. */
   voice?: GroupCall;
   leave(): void;
 }
@@ -200,6 +201,8 @@ export class HostSession4 extends Authority4 implements Session4 {
         this.maybeThink();
       }
       this.hub.remove(seat.color, this.players());
+      // Only computers left: no reason to keep the microphone open.
+      if (this.players().length < 2) this.voice.leave();
     };
     room.onMessage = (id, raw) => this.onGuest(id, raw as GuestMsg);
   }
@@ -259,6 +262,7 @@ export class HostSession4 extends Authority4 implements Session4 {
     }));
     this.set({ seats, phase: 'game', notice: null });
     this.commit(createGame4());
+    if (this.players().length > 1) void this.voice.start();
   }
 
   requestRematch() {
@@ -313,7 +317,10 @@ export class GuestSession4 extends GameStore<State4, Snap4> implements Session4 
       const m = raw as HostMsg;
       if (typeof m !== 'object' || m === null) return;
       if (m.t === 'seats' && isSeats(m.seats)) this.set({ seats: m.seats.map(cleanSeat) });
-      if (m.t === 'state4' && isSeats(m.seats) && isState4(m.state)) this.set({ state: m.state, seats: m.seats.map(cleanSeat), phase: 'game' });
+      if (m.t === 'state4' && isSeats(m.seats) && isState4(m.state)) {
+        this.set({ state: m.state, seats: m.seats.map(cleanSeat), phase: 'game' });
+        void this.voice.start();
+      }
       if (m.t === 'voice4') this.voice.receive(m.v);
       if (m.t === 'chat4' && isP4(m.from)) {
         this.chat.receive(m.text, { color: m.from, name: this.snap.seats.find((s) => s.color === m.from)?.name ?? NAMES[m.from] });

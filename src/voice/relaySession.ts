@@ -221,6 +221,8 @@ export class RelaySession {
     if (this.next && now >= this.switchAt) {
       this.current = this.next;
       this.next = null;
+      // Whoever has only this key has heard nothing from us yet.
+      this.sayNow = true;
     }
     let searching = false;
     for (const p of this.peers.values()) {

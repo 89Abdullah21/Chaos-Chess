@@ -16,7 +16,7 @@ import { Board4 } from './Board4';
 import { FlagIcon, FlipIcon, HomeIcon, MuteIcon, SoundIcon } from './icons';
 import { cues4 } from './cues';
 import { ChatPreview, GroupChat, GroupChatButton } from './Chat';
-import { GroupVoiceBar, GroupVoiceButton } from './Voice';
+import { GroupVoiceBar } from './Voice';
 import { play, setSoundOn, useGameSounds, useSoundOn } from './sound';
 import { MoveTable, ReplayBar, useReplay } from './Replay';
 import { moveNumberAt, rows4 } from './moveRows';
@@ -184,7 +184,6 @@ export function Game4({
           <span className="muted small">
             {snap.kind === 'online' ? `Room ${snap.code}` : snap.kind === 'ai' ? `vs Computer (${LEVEL_LABEL[snap.level]})` : 'Same screen'}
           </span>
-          {voice && <GroupVoiceButton call={voice} disabled={!company} />}
         </div>
 
         {!resultsOpen && voiceBar}

@@ -12,7 +12,7 @@ import { CheckIcon } from './icons';
 import { RULES } from './HowToPlay';
 import { Setup } from './Setup';
 import { GroupChat, GroupChatButton } from './Chat';
-import { GroupVoiceBar, GroupVoiceButton, VoiceBar } from './Voice';
+import { VoiceBar } from './Voice';
 
 /* ------------------------------------------------------------------ */
 /* Room code display                                                   */
@@ -144,7 +144,7 @@ export function Play2({
     if (snap.phase === 'setup' && !needsSetup) session.submitSetup({ secretQueenId: null, agentTargetId: null, mines: [] });
   }, [snap.phase, needsSetup, session]);
 
-  // A call carries on while both players choose their secrets for a rematch.
+  // Voice carries on while both players choose their secrets for a rematch.
   const voiceBar = session.voice && <VoiceBar voice={session.voice} name={snap.oppName ?? 'Opponent'} />;
 
   if (snap.matched && !snap.oppConnected && snap.phase !== 'game') {
@@ -213,7 +213,7 @@ export function Play4({ session, onMenu, onRematch }: { session: Session4; onMen
 
   const host = snap.role === 'host';
   const joined = snap.seats.filter((s) => s.kind === 'guest').length;
-  const { chat, voice } = session;
+  const { chat } = session;
   const company = snap.connected && joined > 0;
   return (
     <main className="menu narrow">
@@ -243,10 +243,8 @@ export function Play4({ session, onMenu, onRematch }: { session: Session4; onMen
           </div>
         ))}
       </div>
-      {chat && voice && (
+      {chat && (
         <div className="lobby-social">
-          <GroupVoiceBar call={voice} seats={snap.seats} me={snap.me!} />
-          <GroupVoiceButton call={voice} disabled={!company} />
           <GroupChatButton chat={chat} open={chatOpen} label onToggle={() => setChatOpen((o) => !o)} />
         </div>
       )}

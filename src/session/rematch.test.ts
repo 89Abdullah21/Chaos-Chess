@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS, dealSettings } from '../engine/engine';
 import type { SetupChoice } from '../engine/types';
 import type { HostMsg } from '../net/protocol';
 import type { GuestRoom, HostRoom } from '../net/room';
 import { GuestSession2, HostSession2 } from './session2';
 import { GuestSession4, HostSession4 } from './session4';
+import { GroupCall } from './groupCall';
+import { VoiceCall } from './voice';
 
 /** An in-memory room: messages arrive instantly, copied as they would be on the wire. */
 function fakeRoom() {
@@ -50,6 +52,36 @@ function finished2() {
   expect(guest.getSnap().state?.result?.winner).toBe('b');
   return { host, guest };
 }
+
+describe('voice in online games', () => {
+  it('starts on both sides when a two-player game does, and not before', () => {
+    const start = vi.spyOn(VoiceCall.prototype, 'start').mockResolvedValue();
+    const room = fakeRoom();
+    const host = new HostSession2(room.host, plain, 'Ann');
+    const guest = new GuestSession2(room.join('g').guest, plain, 'Ann', 'ABC234');
+    host.submitSetup(none);
+    expect(start).not.toHaveBeenCalled();
+    guest.submitSetup(none);
+    expect(new Set(start.mock.contexts)).toEqual(new Set([host.voice, guest.voice]));
+    start.mockRestore();
+  });
+
+  it('starts for everyone when a four-player game does, unless the host is alone with computers', () => {
+    const start = vi.spyOn(GroupCall.prototype, 'start').mockResolvedValue();
+    const alone = new HostSession4(fakeRoom().host, 'Ann', 'easy');
+    alone.start();
+    expect(start).not.toHaveBeenCalled();
+    alone.leave();
+    const room = fakeRoom();
+    const host = new HostSession4(room.host, 'Ann', 'easy');
+    const guest = new GuestSession4(room.join('g').guest, 'b', 'ABC234');
+    expect(start).not.toHaveBeenCalled();
+    host.start();
+    expect(new Set(start.mock.contexts)).toEqual(new Set([host.voice, guest.voice]));
+    host.leave();
+    start.mockRestore();
+  });
+});
 
 describe('two-player rematch', () => {
   it.each(['host', 'guest'] as const)('starts a new game once both agree (%s asks first)', (first) => {

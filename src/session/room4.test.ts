@@ -79,6 +79,7 @@ class FakePc {
   onconnectionstatechange: (() => void) | null = null;
   closed = false;
   addTrack() {}
+  addTransceiver() {}
   createOffer = async () => ({ type: 'offer', sdp: 'o' });
   createAnswer = async () => ({ type: 'answer', sdp: 'a' });
   setLocalDescription = async () => {};
@@ -96,6 +97,11 @@ class FakePc {
 /** Stands in for the relay: the test says when the two can hear each other through it. */
 class FakeRelay {
   closed = false;
+  speakerOn = true;
+  mic() {}
+  speaker(on: boolean) {
+    this.speakerOn = on;
+  }
   peers: { id: number; up: (up: boolean) => void; used: boolean; closed: boolean; got: unknown[] }[] = [];
   peer(id: number, _send: unknown, up: (up: boolean) => void) {
     const p = { id, up, used: false, closed: false, got: [] as unknown[] };
@@ -159,7 +165,7 @@ describe('4-player room voice', () => {
   it('connects everyone who is in to each other, and nobody else', async () => {
     const v = voices(['r', 'b', 'y', 'g']);
     for (const c of ['y', 'r', 'b'] as P4[]) {
-      await v.call(c).join();
+      await v.call(c).start();
       await flush();
     }
     for (const c of ['r', 'b', 'y'] as P4[]) {
@@ -176,14 +182,14 @@ describe('4-player room voice', () => {
 
   it('lets one player leave and come back without disturbing the others', async () => {
     const v = voices(['r', 'b', 'y']);
-    await Promise.all((['r', 'b', 'y'] as P4[]).map((c) => v.call(c).join()));
+    await Promise.all((['r', 'b', 'y'] as P4[]).map((c) => v.call(c).start()));
     await flush();
     const between = v.open('r').length;
     expect(between).toBe(2);
     v.call('b').leave();
     expect([v.open('r').length, v.open('b').length, v.open('y').length]).toEqual([1, 0, 1]);
     expect(v.tracks.get('b')!.live).toBe(false);
-    await v.call('b').join();
+    await v.call('b').start();
     await flush();
     expect([v.open('r').length, v.open('b').length, v.open('y').length]).toEqual([2, 2, 2]);
     expect(v.open('b').every((p) => p.remoteDescription)).toBe(true);
@@ -191,17 +197,50 @@ describe('4-player room voice', () => {
 
   it('keeps going when one pair cannot connect', async () => {
     const v = voices(['r', 'b', 'y']);
-    for (const c of ['r', 'b', 'y'] as P4[]) await v.call(c).join();
+    for (const c of ['r', 'b', 'y'] as P4[]) await v.call(c).start();
     await flush();
     v.open('r')[0].becomes('connected');
     v.open('r')[1].becomes('failed');
     expect(v.call('r').getSnap()).toMatchObject({ status: 'in', peers: { b: 'live', y: 'failed' } });
   });
 
+  it('tries a pair that failed again, without disturbing the others', async () => {
+    vi.useFakeTimers();
+    const v = voices(['r', 'b', 'y']);
+    for (const c of ['r', 'b', 'y'] as P4[]) await v.call(c).start();
+    await flush();
+    const redBlue = v.open('r')[0];
+    for (const c of ['r', 'b'] as P4[]) v.open(c)[0].becomes('connected');
+    v.open('r')[1].becomes('failed');
+    vi.advanceTimersByTime(2100);
+    await flush();
+    // A fresh connection between Red and Yellow, on both sides; Red and Blue keep theirs.
+    expect([v.pcs.get('r')!.length, v.pcs.get('y')!.length, v.pcs.get('b')!.length]).toEqual([3, 3, 2]);
+    expect(redBlue.closed).toBe(false);
+    expect(v.call('r').getSnap().peers).toEqual({ b: 'live', y: 'failed' });
+    v.pcs.get('r')![2].becomes('connected');
+    expect(v.call('r').getSnap().peers).toEqual({ b: 'live', y: 'live' });
+    vi.useRealTimers();
+  });
+
+  it('has a mute for the player and a speaker switch for everyone else', async () => {
+    const v = voices(['r', 'b', 'y'], true);
+    for (const c of ['r', 'b', 'y'] as P4[]) await v.call(c).start();
+    await flush();
+    await v.call('r').setMic(false);
+    v.call('b').setSpeaker(false);
+    expect([v.tracks.get('r')!.enabled, v.tracks.get('b')!.enabled]).toEqual([false, true]);
+    expect([v.relays.get('r')!.speakerOn, v.relays.get('b')!.speakerOn]).toEqual([true, false]);
+    expect([v.call('r').getSnap(), v.call('b').getSnap()]).toMatchObject([
+      { status: 'in', micOn: false, speakerOn: true },
+      { status: 'in', micOn: true, speakerOn: false },
+    ]);
+  });
+
   it('uses the relay for just the pair that cannot connect directly', async () => {
     vi.useFakeTimers();
     const v = voices(['r', 'b', 'y'], true);
-    for (const c of ['r', 'b', 'y'] as P4[]) await v.call(c).join();
+    for (const c of ['r', 'b', 'y'] as P4[]) await v.call(c).start();
     await flush();
     const link = (a: P4, b: P4) => v.relays.get(a)!.peers.find((p) => p.id === ['r', 'b', 'y', 'g'].indexOf(b) && !p.closed)!;
     // Red and Blue connect directly; Yellow can only be reached through the relay.
@@ -226,7 +265,7 @@ describe('4-player room voice', () => {
     const v = voices(['r', 'b', 'y'], true);
     // Ready from the start, long before anyone joins the call.
     expect(v.ready()).toEqual([1, 1, 1]);
-    await v.call('r').join();
+    await v.call('r').start();
     await flush();
     // Red's own relay has taken its connection over.
     expect(v.ready()).toEqual([0, 1, 1]);
@@ -235,7 +274,7 @@ describe('4-player room voice', () => {
     // The game is over for Blue: nothing is left open, and Blue cannot join.
     v.call('b').close();
     expect(v.ready()).toEqual([1, 0, 1]);
-    await v.call('b').join();
+    await v.call('b').start();
     expect(v.call('b').getSnap().status).toBe('off');
     expect(v.ready()).toEqual([1, 0, 1]);
   });
@@ -254,18 +293,24 @@ describe('4-player room voice', () => {
     expect(got).toHaveLength(1);
   });
 
-  it('gives up waiting for a host that does not answer', async () => {
+  it('keeps asking a host that does not answer', async () => {
     vi.useFakeTimers();
     const track = { stop: vi.fn() };
-    const call = new GroupCall('b', () => {}, {
+    const sent: ToHub[] = [];
+    const call = new GroupCall('b', (m) => sent.push(m), {
       mic: async () => ({ getTracks: () => [track], getAudioTracks: () => [] }) as unknown as MediaStream,
       connect: () => new FakePc() as unknown as RTCPeerConnection,
       speaker: () => () => {},
     });
-    await call.join();
-    vi.advanceTimersByTime(11_000);
+    await call.start();
+    vi.advanceTimersByTime(21_000);
+    expect(sent).toEqual([{ k: 'join' }, { k: 'join' }, { k: 'join' }]);
+    expect(call.getSnap().status).toBe('joining');
+    call.receive({ k: 'members', list: [{ c: 'b', id: 3 }] });
+    vi.advanceTimersByTime(60_000);
+    expect([call.getSnap().status, sent.length]).toEqual(['in', 3]);
+    call.close();
     vi.useRealTimers();
-    expect(call.getSnap()).toMatchObject({ status: 'off', note: expect.stringContaining('try again') });
     expect(track.stop).toHaveBeenCalled();
   });
 

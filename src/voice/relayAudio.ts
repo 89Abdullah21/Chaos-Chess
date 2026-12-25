@@ -15,6 +15,10 @@ import { RelaySession, type RelayMsg } from './relaySession';
 export interface RelayVoice {
   /** `send` carries set-up messages to that player; `onUp` says whether the two can hear each other this way. */
   peer(id: number, send: (m: RelayMsg) => void, onUp: (up: boolean) => void): RelayPeer;
+  /** Talk with this microphone from now on, for a player who started without one. */
+  mic(stream: MediaStream): void;
+  /** Play the others' voices, or keep quiet. */
+  speaker(on: boolean): void;
   close(): void;
 }
 
@@ -134,6 +138,10 @@ class Engine implements RelayVoice {
   private listening = new Map<number, Listening>();
   private talking = false;
   private setCapture: (on: boolean) => void = () => {};
+  /** Lets go of the microphone in use. */
+  private uncapture: () => void = () => {};
+  /** Everyone's voice goes through here on its way out. */
+  private master: GainNode;
   private packet = new Float32Array(PACKET);
   private filled = 0;
   /** Where the current run of microphone sound began on this player's sample clock, and how much of it is packed. */
@@ -144,7 +152,9 @@ class Engine implements RelayVoice {
   private closed = false;
   private lastPulse = -Infinity;
 
-  constructor(private key: string, private wire: Wire, me: number, stream: MediaStream, private ctx: AudioContext) {
+  constructor(private key: string, private wire: Wire, me: number, stream: MediaStream | null, private ctx: AudioContext) {
+    this.master = ctx.createGain();
+    this.master.connect(ctx.destination);
     this.session = new RelaySession(
       me,
       (packet) => wire.send(packet),
@@ -158,7 +168,16 @@ class Engine implements RelayVoice {
     ctx.addEventListener('statechange', this.wake);
     addEventListener('pointerdown', this.wake);
     document.addEventListener('visibilitychange', this.wake);
-    this.capture(stream).catch(() => {});
+    if (stream) this.mic(stream);
+  }
+
+  mic(stream: MediaStream) {
+    this.uncapture();
+    if (!this.closed) this.capture(stream).catch(() => {});
+  }
+
+  speaker(on: boolean) {
+    this.master.gain.value = on ? 1 : 0;
   }
 
   peer(id: number, send: (m: RelayMsg) => void, onUp: (up: boolean) => void): RelayPeer {
@@ -171,7 +190,7 @@ class Engine implements RelayVoice {
         this.listening.delete(id);
       } else {
         const out = this.ctx.createGain();
-        out.connect(this.ctx.destination);
+        out.connect(this.master);
         this.listening.set(id, { playout: new Playout(this.ctx.sampleRate, RATE), out, last: null, behind: 0 });
       }
       // The microphone is only read while somebody needs it this way.
@@ -228,17 +247,24 @@ class Engine implements RelayVoice {
   private async capture(stream: MediaStream) {
     const { ctx } = this;
     const source = ctx.createMediaStreamSource(stream);
+    let current = true;
+    this.uncapture = () => {
+      current = false;
+      this.setCapture(false);
+      this.setCapture = () => {};
+      source.disconnect();
+    };
     // Nothing is heard from this branch: it only keeps the browser pulling the microphone's sound through.
     const sink = ctx.createGain();
     sink.gain.value = 0;
     sink.connect(ctx.destination);
     const down = new Resampler(ctx.sampleRate, RATE);
     const feed = (chunk: Float32Array) => {
-      if (this.talking && !this.closed) this.pack(down.push(chunk));
+      if (this.talking && current && !this.closed) this.pack(down.push(chunk));
     };
     try {
       await ctx.audioWorklet.addModule(new URL('voice-capture.js', document.baseURI).href);
-      if (this.closed) return;
+      if (this.closed || !current) return;
       const node = new AudioWorkletNode(ctx, 'voice-capture', { channelCount: 1, channelCountMode: 'explicit', outputChannelCount: [1] });
       node.port.onmessage = (e) => {
         this.pulse();
@@ -248,7 +274,7 @@ class Engine implements RelayVoice {
       this.setCapture = (on) => node.port.postMessage(on);
       this.setCapture(this.talking);
     } catch {
-      if (this.closed) return;
+      if (this.closed || !current) return;
       // Older browsers: the same job, done on the page's own thread.
       const node = ctx.createScriptProcessor(2048, 1, 1);
       node.onaudioprocess = (e) => {
@@ -299,7 +325,7 @@ class Engine implements RelayVoice {
 }
 
 /** Null where this browser cannot do it; the call then relies on the direct route alone. */
-export function openRelayVoice(code: string, me: number, seats: number, stream: MediaStream): RelayVoice | null {
+export function openRelayVoice(code: string, me: number, seats: number, stream: MediaStream | null): RelayVoice | null {
   const Ctx = audioContext();
   if (!supported() || !Ctx) return null;
   // First the part that can be refused, so that a refusal leaves the waiting connection as it was.

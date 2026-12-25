@@ -1,124 +1,121 @@
-import { limiter } from './chat';
+import { MIC_LOST, Mic } from './mic';
 import { Store } from './store';
 import type { RelayVoice } from '../voice/relayAudio';
-import { VoiceLink, browserVoice, micProblem, type LinkMsg, type Path, type VoiceDeps } from './voiceLink';
+import { LastingLink, browserVoice, type AttemptMsg, type Path, type VoiceDeps } from './voiceLink';
 
 /**
- * A voice call between the two players, both ways at once. Sound goes straight
- * from browser to browser where their networks allow it and through the relay
- * where they do not; the game connection only carries the set-up messages
- * below.
+ * Voice between the two players, both ways at once. It starts by itself when
+ * the game does and lasts until somebody leaves: there is nothing to answer or
+ * hang up. Each player can turn off their own microphone, and their speaker.
  *
- * Each player is simply in the call or not. One joins and the other's screen
- * rings; when both are in, the host's browser makes the connection.
+ * Sound goes straight from browser to browser where their networks allow it
+ * and through the relay where they do not; the game connection only carries
+ * the set-up messages below. Each player says when they are in, and once both
+ * are, the host's browser makes the connection.
  */
-export type VoiceMsg =
-  | { k: 'join' }
-  | { k: 'leave' }
-  /** Confirms a `leave`, in case it crossed with a `join`. */
-  | { k: 'bye' }
-  | LinkMsg;
+export type VoiceMsg = { k: 'join' } | { k: 'leave' } | AttemptMsg;
 
 export interface VoiceSnap {
-  status: 'off' | 'opening' | 'calling' | 'incoming' | 'connecting' | 'live';
+  /** `waiting`: ready on this side, but the other player is not in yet. */
+  status: 'off' | 'opening' | 'waiting' | 'connecting' | 'live';
   micOn: boolean;
-  /** When the call was connected. */
-  since: number | null;
-  /** How the sound is travelling; null while a connected call has lost its route. */
+  speakerOn: boolean;
+  /** How the sound is travelling; null while it has no route. */
   path: Path | null;
-  /** Why there is no call, when that needs saying. */
+  /** The last attempt to connect failed, and another will follow. */
+  trouble: boolean;
+  /** Something the player should know, such as why their microphone is off. */
   note: string | null;
 }
 
-const RING_MS = 40_000;
-const OFF: VoiceSnap = { status: 'off', micOn: true, since: null, path: null, note: null };
+const OFF: VoiceSnap = { status: 'off', micOn: true, speakerOn: true, path: null, trouble: false, note: null };
 
 export class VoiceCall extends Store<VoiceSnap> {
   private me: 'out' | 'opening' | 'in' = 'out';
   private them = false;
-  private stream: MediaStream | null = null;
+  private mic: Mic;
   private relay: RelayVoice | null = null;
-  /** Lets go of the relay connection that is kept ready between calls. */
+  /** Lets go of the relay connection that is kept ready until the voice chat starts. */
   private cool: (() => void) | null = null;
   private closed = false;
-  private link: VoiceLink | null = null;
-  private timer: ReturnType<typeof setTimeout> | undefined;
-  /** Goes up whenever a call ends, so late answers from the browser are ignored. */
-  private round = 0;
-  private mayRing = limiter(5, 60_000);
+  private link: LastingLink | null = null;
 
   constructor(
     private host: boolean,
     private send: (m: VoiceMsg) => void,
-    /** True while the player has muted their opponent: calls are turned down. */
-    private blocked: () => boolean,
     private deps: VoiceDeps = browserVoice,
   ) {
     super(OFF);
+    this.mic = new Mic(deps, () => this.set({ micOn: false, note: MIC_LOST }));
     this.standby();
   }
 
-  /** Call the opponent, or answer their call. */
-  async join() {
-    if (this.me !== 'out' || this.closed) return;
-    const round = ++this.round;
+  /** The game has started. Does nothing if voice is on already, as in a rematch. */
+  async start() {
+    if (this.me !== 'out' || this.closed || this.deps.possible?.() === false) return;
     this.me = 'opening';
     this.show({ note: null });
-    let stream: MediaStream;
-    try {
-      stream = await this.deps.mic();
-    } catch (e) {
-      if (round !== this.round) return;
-      this.me = 'out';
-      this.show({ note: micProblem(e) });
-      return;
-    }
-    if (round !== this.round) {
-      stream.getTracks().forEach((t) => t.stop());
-      return;
-    }
-    this.stream = stream;
+    const problem = await this.mic.open();
+    if (problem === undefined) return;
+    // Without a microphone, this player can still listen.
+    if (problem) this.set({ micOn: false, note: problem });
     // It takes over the connection that was kept ready.
-    this.relay = this.deps.relay?.(this.host ? 0 : 1, 2, stream) ?? null;
+    this.relay = this.deps.relay?.(this.host ? 0 : 1, 2, this.mic.stream) ?? null;
+    this.relay?.speaker(this.snap.speakerOn);
     this.standby();
     this.me = 'in';
     this.send({ k: 'join' });
     if (this.them) this.connect();
-    else this.after(RING_MS, 'No answer.');
     this.show();
   }
 
-  /** Hang up, cancel, or decline. */
-  leave(note: string | null = null) {
-    if (this.me === 'in' || this.them) this.send({ k: 'leave' });
-    this.drop(note);
+  /** This player is leaving the game. */
+  leave() {
+    if (this.me === 'in') this.send({ k: 'leave' });
+    this.drop();
   }
 
-  /** End the call on this side only: the other player is gone. */
-  drop(note: string | null = null) {
-    this.round++;
-    clearTimeout(this.timer);
+  /** The other player is gone: end voice on this side. */
+  drop() {
     this.me = 'out';
     this.them = false;
-    this.stream?.getTracks().forEach((t) => t.stop());
-    this.stream = null;
+    this.mic.close();
     this.link?.close();
     this.link = null;
     this.relay?.close();
     this.relay = null;
     this.standby();
-    this.set({ ...OFF, note });
+    this.set(OFF);
   }
 
-  /** The game is over for this player: end any call and let go of the relay. */
+  /** The game is over for this player: end voice and let go of the relay. */
   close() {
     this.closed = true;
     this.drop();
   }
 
-  setMic(on: boolean) {
-    this.stream?.getAudioTracks().forEach((t) => (t.enabled = on));
-    this.set({ micOn: on });
+  /** Turning it on without a microphone asks for one again. */
+  async setMic(on: boolean) {
+    if (!on || this.me !== 'in' || this.mic.stream) {
+      this.mic.set(on);
+      this.set({ micOn: on, note: null });
+      return;
+    }
+    if (this.mic.asking) return;
+    this.mic.set(true);
+    const problem = await this.mic.open();
+    if (problem === undefined) return;
+    this.set({ micOn: !problem, note: problem });
+    if (problem) return;
+    this.relay?.mic(this.mic.stream!);
+    this.link?.restart();
+  }
+
+  /** Hear the other player, or not. They are not told. */
+  setSpeaker(speakerOn: boolean) {
+    this.set({ speakerOn });
+    this.relay?.speaker(speakerOn);
+    this.link?.setSpeaker(speakerOn);
   }
 
   clearNote() {
@@ -131,26 +128,15 @@ export class VoiceCall extends Store<VoiceSnap> {
     switch (m.k) {
       case 'join':
         if (this.them) return;
-        if (this.me === 'out' && (this.blocked() || !this.mayRing())) return this.send({ k: 'leave' });
         this.them = true;
         if (this.me === 'in') this.connect();
         this.show();
         break;
-      case 'leave': {
-        const { status } = this.snap;
-        if (this.me === 'in') this.send({ k: 'bye' });
-        this.drop(status === 'calling' ? 'They can’t talk right now.' : status === 'incoming' ? 'You missed a call.' : status === 'off' ? this.snap.note : 'Call ended.');
-        break;
-      }
-      case 'bye':
-        // They have dropped out, so whatever they sent before this belongs to a call that is over.
+      case 'leave':
         this.them = false;
-        if (this.link) {
-          this.link.close();
-          this.link = null;
-          if (this.me === 'in') this.after(RING_MS, 'No answer.');
-        }
-        this.show({ path: null, since: null });
+        this.link?.close();
+        this.link = null;
+        this.show({ path: null, trouble: false });
         break;
       default:
         this.link?.receive(m);
@@ -158,19 +144,20 @@ export class VoiceCall extends Store<VoiceSnap> {
   }
 
   private show(patch: Partial<VoiceSnap> = {}) {
+    const path = patch.path === undefined ? this.snap.path : patch.path;
     const status =
-      this.me === 'opening' ? 'opening'
-      : this.me === 'out' ? (this.them ? 'incoming' : 'off')
-      : !this.them ? 'calling'
-      : (patch.since ?? this.snap.since) ? 'live'
+      this.me === 'out' ? 'off'
+      : this.me === 'opening' ? 'opening'
+      : !this.them ? 'waiting'
+      : path ? 'live'
       : 'connecting';
     this.set({ ...patch, status });
   }
 
   /**
-   * Between calls, keep a connection to the relay ready. A new connection can
-   * take the relay many seconds to start passing sound; one opened when the game
-   * began has long settled by the time anyone calls.
+   * Until voice starts, keep a connection to the relay ready. A new connection
+   * can take the relay many seconds to start passing sound; one opened with the
+   * room has long settled by the time the game begins.
    */
   private standby() {
     if (!this.closed && !this.relay) this.cool ??= this.deps.prepare?.(this.host ? 0 : 1, 2) ?? null;
@@ -180,24 +167,16 @@ export class VoiceCall extends Store<VoiceSnap> {
     }
   }
 
-  private after(ms: number, note: string) {
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.leave(note), ms);
-  }
-
   private connect() {
-    clearTimeout(this.timer);
-    this.link = new VoiceLink(
+    this.link = new LastingLink(
       this.host,
-      this.stream!,
+      () => ({ stream: this.mic.stream, relay: this.relay, speakerOn: this.snap.speakerOn }),
       this.send,
       this.deps,
       {
-        path: (path) => this.show({ path, since: this.snap.since ?? (path ? Date.now() : null) }),
-        fail: (wasLive) =>
-          this.leave(wasLive ? 'The call was cut off.' : 'The call couldn’t connect. Check your internet connection and try again.'),
+        path: (path) => this.show(path ? { path, trouble: false } : { path }),
+        trouble: () => this.show({ trouble: true }),
       },
-      this.relay,
       this.host ? 1 : 0,
     );
   }
