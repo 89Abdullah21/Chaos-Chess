@@ -4,6 +4,7 @@ import type { GuestMsg, HostMsg, Seat4 } from '../net/protocol';
 import type { GuestRoom, HostRoom } from '../net/room';
 import { RoomChat, cleanChat, limiter } from './chat';
 import { GroupCall, VoiceHub } from './groupCall';
+import { roomVoice } from './voiceLink';
 import { GameStore } from './timeline';
 
 export interface Snap4 {
@@ -154,7 +155,7 @@ export class HostSession4 extends Authority4 implements Session4 {
     const { peerId } = this.seatOf(to);
     if (peerId) this.room.send(peerId, { t: 'voice4', v } satisfies HostMsg);
   });
-  readonly voice: GroupCall = new GroupCall('r', (v) => this.hub.receive('r', v, this.players()));
+  readonly voice: GroupCall = new GroupCall('r', (v) => this.hub.receive('r', v, this.players()), roomVoice(this.snap.code!));
   readonly chat = new RoomChat((text) => this.relayChat('r', text));
   private chatLimits = new Map<string, () => boolean>();
 
@@ -277,6 +278,7 @@ export class HostSession4 extends Authority4 implements Session4 {
   leave() {
     super.leave();
     this.voice.leave();
+    this.voice.close();
     this.room.close();
   }
 }
@@ -286,7 +288,11 @@ export class HostSession4 extends Authority4 implements Session4 {
 /* ------------------------------------------------------------------ */
 
 export class GuestSession4 extends GameStore<State4, Snap4> implements Session4 {
-  readonly voice: GroupCall = new GroupCall(this.snap.me!, (v) => this.room.send({ t: 'voice4', v } satisfies GuestMsg));
+  readonly voice: GroupCall = new GroupCall(
+    this.snap.me!,
+    (v) => this.room.send({ t: 'voice4', v } satisfies GuestMsg),
+    roomVoice(this.snap.code!),
+  );
   readonly chat = new RoomChat((text) => this.room.send({ t: 'chat4', text } satisfies GuestMsg));
 
   constructor(private room: GuestRoom, seat: P4, code: string) {
@@ -314,7 +320,7 @@ export class GuestSession4 extends GameStore<State4, Snap4> implements Session4 
       }
     };
     room.onClose = () => {
-      this.voice.drop();
+      this.voice.close();
       this.set({ connected: false });
     };
   }
@@ -333,6 +339,7 @@ export class GuestSession4 extends GameStore<State4, Snap4> implements Session4 
 
   leave() {
     this.voice.leave();
+    this.voice.close();
     this.room.close();
   }
 }

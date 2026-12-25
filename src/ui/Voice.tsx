@@ -26,6 +26,15 @@ function MicButton({ on, onChange }: { on: boolean; onChange: (on: boolean) => v
   );
 }
 
+/** Shown while the sound takes the slower route, so the short delay is no surprise. */
+function RelayTag() {
+  return (
+    <span className="pill voice-via" title="Your networks can’t connect directly, so this call goes through a relay. Expect a short delay.">
+      Relay
+    </span>
+  );
+}
+
 function Clock({ since }: { since: number }) {
   const [, tick] = useState(0);
   useEffect(() => {
@@ -38,7 +47,7 @@ function Clock({ since }: { since: number }) {
 
 /** Shown only while there is a call, or something to say about one. */
 export function VoiceBar({ voice, name }: { voice: VoiceCall; name: string }) {
-  const { status, micOn, since, note } = useStore(voice);
+  const { status, micOn, since, path, note } = useStore(voice);
 
   useEffect(() => {
     if (status !== 'incoming') return;
@@ -60,14 +69,15 @@ export function VoiceBar({ voice, name }: { voice: VoiceCall; name: string }) {
     : status === 'opening' ? 'Allow your microphone…'
     : status === 'calling' ? `Calling ${name}…`
     : status === 'connecting' ? 'Connecting…'
-    : status === 'live' ? (micOn ? `Talking with ${name}` : 'Your mic is off')
+    : status === 'live' ? (!path ? 'Reconnecting…' : micOn ? `Talking with ${name}` : 'Your mic is off')
     : note;
 
   return (
     <div className={`card voice-bar voice-${status}`}>
       <span className="voice-text" role="status">
-        {status === 'live' && <span className="voice-dot" aria-hidden />}
+        {status === 'live' && <span className={`voice-dot${path ? '' : ' waiting'}`} aria-hidden />}
         <span>{text}</span>
+        {status === 'live' && path === 'relay' && <RelayTag />}
       </span>
       {status === 'live' && (
         <>
@@ -120,7 +130,7 @@ export function GroupVoiceButton({ call, disabled }: { call: GroupCall; disabled
 const listNames = (n: string[]) => (n.length < 2 ? n.join('') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`);
 
 export function GroupVoiceBar({ call, seats, me }: { call: GroupCall; seats: Seat4[]; me: P4 }) {
-  const { status, members, peers, micOn, note } = useStore(call);
+  const { status, members, peers, paths, micOn, note } = useStore(call);
   const others = members.filter((c) => c !== me);
   const name = (c: P4) => seats.find((s) => s.color === c)?.name ?? 'Player';
 
@@ -162,6 +172,7 @@ export function GroupVoiceBar({ call, seats, me }: { call: GroupCall; seats: Sea
           </span>
         )}
         <span>{text}</span>
+        {status === 'in' && live.some((c) => paths[c] === 'relay') && <RelayTag />}
       </span>
       {status === 'in' && <MicButton on={micOn} onChange={(on) => call.setMic(on)} />}
       {status !== 'off' ? (

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS } from '../engine/engine';
-import { matchKey, Pairing, type MatchFrame } from './match';
+import { codeLock, matchKey, Pairing, type MatchFrame } from './match';
 
 /** A lobby where everyone hears everything, on a hand-driven clock. */
 function lobby(ids: string[], lose: (f: MatchFrame) => boolean = () => false) {
@@ -87,5 +87,71 @@ describe('matchmaking', () => {
     expect(matchKey({ ...DEFAULT_SETTINGS, mines: false })).not.toBe(key);
     const off = { ...DEFAULT_SETTINGS, shrink: false };
     expect(matchKey({ ...off, shrinkEvery: 6 })).toBe(matchKey(off));
+  });
+});
+
+describe('matchmaking where anyone can listen', () => {
+  it('locks a room code so that only the chosen opponent can read it', async () => {
+    const [a, b, eve] = await Promise.all([codeLock(), codeLock(), codeLock()]);
+    const box = await a.seal('ABC234', b.pub);
+    expect(box).not.toContain('ABC234');
+    expect(await b.open(box, a.pub)).toBe('ABC234');
+    // A listener has both public keys and the box, and still cannot open it.
+    expect(await eve.open(box, a.pub)).toBeNull();
+    expect(await eve.open(box, b.pub)).toBeNull();
+    // Nor does the opponent accept a box locked by somebody else, or junk.
+    expect(await b.open(await eve.seal('EVIL00', b.pub), a.pub)).toBeNull();
+    expect(await b.open('junk', a.pub)).toBeNull();
+    expect(await b.open(box, 'junk')).toBeNull();
+  });
+
+  it('never shows the code in the lobby, and ignores a room that the opponent did not lock', async () => {
+    const locks = { a: await codeLock(), b: await codeLock() };
+    const eve = await codeLock();
+    const wire: MatchFrame[] = [];
+    const said: MatchFrame[] = [];
+    const joined: string[] = [];
+    const make = (id: 'a' | 'b'): Pairing =>
+      new Pairing(
+        id,
+        (f) => void (wire.push(f), said.push(f)),
+        { onHost: () => players.a.sendRoom('SECRET'), onJoin: (code) => void joined.push(code), onCancel: () => {} },
+        locks[id],
+      );
+    const players = { a: make('a'), b: make('b') };
+    const pass = () => {
+      while (wire.length) {
+        const f = wire.shift()!;
+        players.a.receive(f, now);
+        players.b.receive(f, now);
+      }
+    };
+    const settle = () => new Promise((r) => setTimeout(r, 30));
+    let now = 1000;
+    players.a.tick(now);
+    players.b.tick(now);
+    pass();
+    // They have paired; before the real room arrives, a listener sends one of its own in the host's name.
+    players.b.receive({ k: 'room', f: 'a', to: 'b', code: await eve.seal('EVIL00', locks.b.pub) }, now);
+    for (let i = 0; i < 4 && !joined.length; i++) {
+      await settle();
+      now += 1000;
+      players.a.tick(now);
+      players.b.tick(now);
+      pass();
+    }
+    await settle();
+    expect(joined).toEqual(['SECRET']);
+    expect(JSON.stringify(said)).not.toContain('SECRET');
+    expect(said.some((f) => f.k === 'offer' && f.pub === locks.a.pub)).toBe(true);
+  });
+
+  it('does not answer an offer whose key has changed', () => {
+    const out: MatchFrame[] = [];
+    const p = new Pairing('b', (f) => void out.push(f), { onHost: () => {}, onJoin: () => {}, onCancel: () => {} });
+    p.receive({ k: 'offer', f: 'a', to: 'b', pub: 'first' }, 0);
+    p.receive({ k: 'offer', f: 'a', to: 'b', pub: 'first' }, 1);
+    p.receive({ k: 'offer', f: 'a', to: 'b', pub: 'other' }, 2);
+    expect(out.filter((f) => f.k === 'accept')).toHaveLength(2);
   });
 });

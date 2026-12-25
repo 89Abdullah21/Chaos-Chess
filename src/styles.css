@@ -2110,6 +2110,15 @@ p {
   border-radius: 50%;
   background: var(--success);
 }
+.voice-dot.waiting {
+  background: var(--muted);
+}
+.voice-via {
+  flex: none;
+  border: 1px solid var(--border-strong);
+  color: var(--muted);
+  cursor: help;
+}
 .voice-clock {
   font-variant-numeric: tabular-nums;
 }

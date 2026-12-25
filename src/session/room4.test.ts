@@ -93,10 +93,27 @@ class FakePc {
   }
 }
 
-function voices(colors: P4[]) {
+/** Stands in for the relay: the test says when the two can hear each other through it. */
+class FakeRelay {
+  closed = false;
+  peers: { id: number; up: (up: boolean) => void; used: boolean; closed: boolean; got: unknown[] }[] = [];
+  peer(id: number, _send: unknown, up: (up: boolean) => void) {
+    const p = { id, up, used: false, closed: false, got: [] as unknown[] };
+    this.peers.push(p);
+    return { receive: (m: unknown) => void p.got.push(m), use: (on: boolean) => void (p.used = on), close: () => void (p.closed = true) };
+  }
+  close() {
+    this.closed = true;
+  }
+}
+
+function voices(colors: P4[], withRelay = false) {
   const calls = new Map<P4, GroupCall>();
   const pcs = new Map<P4, FakePc[]>(colors.map((c) => [c, []]));
   const tracks = new Map<P4, { enabled: boolean; live: boolean }>();
+  const relays = new Map<P4, FakeRelay>();
+  /** Relay connections each player is keeping ready for a call they are not in. */
+  const ready = new Map<P4, number>(colors.map((c) => [c, 0]));
   const signals: { from: P4; to: P4; type?: string }[] = [];
   const hub = new VoiceHub((to, m) => calls.get(to)?.receive(structuredClone(m)));
   for (const c of colors) {
@@ -112,13 +129,30 @@ function voices(colors: P4[]) {
         return pc as unknown as RTCPeerConnection;
       },
       speaker: () => () => {},
+      ...(withRelay && {
+        relay: (me: number, seats: number) => {
+          expect([me, seats]).toEqual([['r', 'b', 'y', 'g'].indexOf(c), 4]);
+          const r = new FakeRelay();
+          relays.set(c, r);
+          return r;
+        },
+        prepare: (me: number, seats: number) => {
+          expect([me, seats]).toEqual([['r', 'b', 'y', 'g'].indexOf(c), 4]);
+          ready.set(c, ready.get(c)! + 1);
+          let done = false;
+          return () => {
+            if (!done) ready.set(c, ready.get(c)! - 1);
+            done = true;
+          };
+        },
+      }),
     };
     calls.set(c, new GroupCall(c, (m: ToHub) => {
       if (m.k === 'signal' && m.s.k === 'sdp') signals.push({ from: c, to: m.to, type: m.s.type });
       hub.receive(c, structuredClone(m), colors);
     }, deps));
   }
-  return { hub, pcs, tracks, signals, call: (c: P4) => calls.get(c)!, open: (c: P4) => pcs.get(c)!.filter((p) => !p.closed) };
+  return { hub, pcs, tracks, signals, relays, ready: () => colors.map((c) => ready.get(c)!), call: (c: P4) => calls.get(c)!, open: (c: P4) => pcs.get(c)!.filter((p) => !p.closed) };
 }
 
 describe('4-player room voice', () => {
@@ -162,6 +196,48 @@ describe('4-player room voice', () => {
     v.open('r')[0].becomes('connected');
     v.open('r')[1].becomes('failed');
     expect(v.call('r').getSnap()).toMatchObject({ status: 'in', peers: { b: 'live', y: 'failed' } });
+  });
+
+  it('uses the relay for just the pair that cannot connect directly', async () => {
+    vi.useFakeTimers();
+    const v = voices(['r', 'b', 'y'], true);
+    for (const c of ['r', 'b', 'y'] as P4[]) await v.call(c).join();
+    await flush();
+    const link = (a: P4, b: P4) => v.relays.get(a)!.peers.find((p) => p.id === ['r', 'b', 'y', 'g'].indexOf(b) && !p.closed)!;
+    // Red and Blue connect directly; Yellow can only be reached through the relay.
+    v.open('r')[0].becomes('connected');
+    v.open('b')[0].becomes('connected');
+    for (const [a, b] of [['r', 'y'], ['y', 'r'], ['b', 'y'], ['y', 'b']] as [P4, P4][]) link(a, b).up(true);
+    vi.advanceTimersByTime(2600);
+    expect(v.call('r').getSnap()).toMatchObject({ peers: { b: 'live', y: 'live' }, paths: { b: 'direct', y: 'relay' } });
+    expect(v.call('y').getSnap()).toMatchObject({ peers: { r: 'live', b: 'live' }, paths: { r: 'relay', b: 'relay' } });
+    expect([link('r', 'b').used, link('r', 'y').used]).toEqual([false, true]);
+    // Yellow leaves: the others drop their links to Yellow, and Yellow's relay is shut.
+    const yellow = v.relays.get('y')!;
+    const redToYellow = link('r', 'y');
+    v.call('y').leave();
+    expect([yellow.closed, redToYellow.closed]).toEqual([true, true]);
+    expect(v.call('r').getSnap()).toMatchObject({ peers: { b: 'live' }, paths: { b: 'direct' } });
+    expect(v.call('r').getSnap().paths.y).toBeUndefined();
+    vi.useRealTimers();
+  });
+
+  it('keeps the relay ready for players who are not in the call', async () => {
+    const v = voices(['r', 'b', 'y'], true);
+    // Ready from the start, long before anyone joins the call.
+    expect(v.ready()).toEqual([1, 1, 1]);
+    await v.call('r').join();
+    await flush();
+    // Red's own relay has taken its connection over.
+    expect(v.ready()).toEqual([0, 1, 1]);
+    v.call('r').leave();
+    expect(v.ready()).toEqual([1, 1, 1]);
+    // The game is over for Blue: nothing is left open, and Blue cannot join.
+    v.call('b').close();
+    expect(v.ready()).toEqual([1, 0, 1]);
+    await v.call('b').join();
+    expect(v.call('b').getSnap().status).toBe('off');
+    expect(v.ready()).toEqual([1, 0, 1]);
   });
 
   it('drops stale and forged signals', async () => {

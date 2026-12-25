@@ -102,7 +102,8 @@ flowchart LR
     H["Host's browser<br/>runs the game, checks every move"] <== "moves over WebRTC" ==> G["Friend's browser"]
 ```
 
-- 🔁 **Works across networks.** If two browsers can't connect directly, the game switches to a relay through public MQTT servers. Messages are encrypted with a key made from the room code.
+- 🔁 **Works across networks.** If two browsers can't connect directly, the game switches to a relay through public MQTT servers. Messages are encrypted with a key made from the room code. That keeps a relayed game private from casual listeners; a six-letter code is not strong enough to stop a determined attacker with fast hardware, so don't type anything in chat that must stay secret. Rooms made by matchmaking use a much longer code.
+- 📞 **Voice calls that connect anywhere.** Sound goes straight from browser to browser when the networks allow it. When they don't (common on mobile data and office networks), the call moves to the relay by itself and shows a **Relay** tag: it still works, with about half a second of delay and plainer sound. Relayed sound is encrypted with keys only the players in the call hold.
 - 🤫 **Secrets stay hidden.** In two-player games, the host's browser sends the guest only what they're allowed to see.
 - 🔄 **Rematch in the same room.** In two-player games, the rematch starts once both players agree. In four-player games, the host starts it and guests can ask for one.
 - 🌍 **Matchmaking without a server.** Players looking for a random opponent meet in a lobby on the same public MQTT servers. There is one lobby per combination of rules. Leaving a matched game counts as a loss.
@@ -121,10 +122,30 @@ The free public PeerJS server can be unreliable on some networks. To use your ow
 | `VITE_PEER_PORT` | `443` |
 | `VITE_PEER_PATH` | `/` |
 | `VITE_PEER_SECURE` | `true` |
-| `VITE_TURN_URL` | `turn:turn.example.com:3478` (optional; lets voice calls work on strict networks) |
+| `VITE_TURN_URL` | `turn:turn.example.com:3478` (optional; a fixed TURN server for voice calls) |
 | `VITE_TURN_USERNAME` | `user` |
 | `VITE_TURN_CREDENTIAL` | `password` (visible to players, so use a limited one) |
+| `VITE_ICE_URL` | `https://example.com/ice` (optional; another address to ask for TURN servers instead of the game's own `/api/ice`. It must answer with JSON like `{ "iceServers": [...] }` and allow requests from the game's site) |
 | `VITE_RELAY_URLS` | `wss://mqtt.example.com/mqtt` (comma-separated MQTT brokers for the relay) |
+
+The default relay server (`broker.emqx.io`) is a free public test server with no promise that it stays up. It is fine for playing with friends. For a game with many players, run your own MQTT broker and set `VITE_RELAY_URLS`.
+
+</details>
+
+<details>
+<summary><b>📞 Clearer voice calls on strict networks (optional)</b></summary>
+
+<br>
+
+Calls work without any setup. With a TURN server, calls on strict networks also get the direct route's quality: clearer sound and no delay. The game can hand out short-lived logins for Cloudflare's TURN service, which has a free allowance:
+
+1. In the Cloudflare dashboard, open **Realtime → TURN Server** and create a TURN key. Copy its **ID** and its **API token**.
+2. In Vercel, open **Project Settings → Environment Variables** and add `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`.
+3. Redeploy.
+
+To check it worked, type or paste `https://<your-site>/api/ice` into the browser's address bar (following a link to it from another site shows an empty list): the answer should list `turn:` addresses. An empty list means the two variables are missing or wrong. A line starting `TURN:` in the Vercel logs means Cloudflare refused them; no such line means they are not set in this deployment, so check the two names and redeploy.
+
+The token stays on the server: [`api/ice.js`](api/ice.js) uses it to make a login that lasts a day, and only that reaches the players. Anyone who visits the site can get such a login, and calls that go through TURN count against your Cloudflare allowance (1,000 GB a month is free, then it is billed), so set a billing alert there. Deleting the TURN key switches it all off.
 
 </details>
 
@@ -132,7 +153,7 @@ The free public PeerJS server can be unreliable on some networks. To use your ow
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/89Abdullah21/Chaos-Chess)
 
-Chaos Chess is a static Vite app, so it needs no game server. The button deploys your own copy. You can also import the repo in Vercel, which detects the build command (`npm run build`) and output folder (`dist`).
+Chaos Chess is a static Vite app, so it needs no game server. Its one server function, [`api/ice.js`](api/ice.js), is optional and does nothing until you set it up for voice calls. The button deploys your own copy. You can also import the repo in Vercel, which detects the build command (`npm run build`) and output folder (`dist`).
 
 ## 🗂️ Code layout
 
@@ -143,7 +164,9 @@ src/
 ├── ai/        🤖  computer players, run in a Web Worker so the board stays smooth
 ├── net/       🌐  room codes and peer-to-peer connections
 ├── session/   🔌  one interface for local, computer and online games
+├── voice/     📞  voice calls through the relay: sound coding, timing and encryption
 └── ui/        🎨  React screens, boards and pieces
+api/           ☁️  optional server function that hands out TURN logins for voice calls
 ```
 
 ## 🙏 Credits

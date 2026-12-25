@@ -12,16 +12,22 @@ import { RelayGuest, RelayHost, relaySupported, type RelayLink } from './relay';
 const PREFIX = 'chaoschess-v2-';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I
 export const CODE_LENGTH = 6;
+/**
+ * For rooms arranged by matchmaking. Nobody has to type this code, so it is long
+ * enough that it cannot be found by trying them all. A code short enough to
+ * read out to a friend can be: see the note on room keys in relay.ts.
+ */
+export const MATCH_CODE_LENGTH = 26;
 
 /** Codes come from the secure random source: the code is also the room's encryption secret. */
-export const makeCode = () =>
-  Array.from(crypto.getRandomValues(new Uint8Array(CODE_LENGTH)), (b) => ALPHABET[b % ALPHABET.length]).join('');
+export const makeCode = (length = CODE_LENGTH) =>
+  Array.from(crypto.getRandomValues(new Uint8Array(length)), (b) => ALPHABET[b % ALPHABET.length]).join('');
 
-export const normalizeCode = (s: string) =>
+export const normalizeCode = (s: string, length = CODE_LENGTH) =>
   s
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '')
-    .slice(0, CODE_LENGTH);
+    .slice(0, length);
 
 /** Read the code out of whatever was pasted: the code, the invite link or a message containing either. */
 export function parseCodeInput(s: string): string {
@@ -50,6 +56,8 @@ const SERVER: PeerOptions = env.VITE_PEER_HOST
 const RETRYABLE = new Set(['network', 'server-error', 'socket-error', 'socket-closed']);
 
 const NO_ROOM = "Room doesn't exist. Check the code, and make sure the host still has the game open.";
+/** For when nobody could say whether the room is there: the relay is sometimes slow to pass the first messages. */
+const NO_ANSWER = 'No answer from that room. Check the code, make sure the host still has the game open, and try again.';
 
 function friendlyError(type: string | undefined): string {
   switch (type) {
@@ -94,9 +102,9 @@ export class HostRoom {
 
   private constructor(readonly code: string) {}
 
-  static async open(): Promise<HostRoom> {
+  static async open(codeLength = CODE_LENGTH): Promise<HostRoom> {
     for (let attempt = 0; attempt < 6; attempt++) {
-      const room = new HostRoom(makeCode());
+      const room = new HostRoom(makeCode(codeLength));
       const res = await room.start();
       if (res === 'ok') return room;
       room.close();
@@ -230,6 +238,12 @@ export class HostRoom {
 const RELAY_AFTER_MS = 3000;
 /** How long a reachable relay waits for the host before concluding there is no such room. */
 const HOST_ANSWER_MS = 7000;
+/**
+ * The same wait when the matchmaking server could not be asked about the room.
+ * It is longer because the public relay can take a good few seconds to start
+ * passing messages to someone who has only just connected to it.
+ */
+const SLOW_ANSWER_MS = 18000;
 const JOIN_TIMEOUT_MS = 30000;
 
 export class GuestRoom {
@@ -255,8 +269,8 @@ export class GuestRoom {
   }
 
   /** Try a direct connection, then the relay; whichever opens first wins. */
-  static join(rawCode: string): Promise<GuestRoom> {
-    const code = normalizeCode(rawCode);
+  static join(rawCode: string, codeLength = CODE_LENGTH): Promise<GuestRoom> {
+    const code = normalizeCode(rawCode, codeLength);
     return new Promise((resolve, reject) => {
       let settled = false;
       let peer: Peer | null = null;
@@ -350,7 +364,8 @@ export class GuestRoom {
       );
       const answerTimer = setInterval(() => {
         // Every host also listens on the relay, so silence there means the room isn't there.
-        if (directError && relay?.readyAt && Date.now() - relay.readyAt > HOST_ANSWER_MS) fail(NO_ROOM);
+        const sure = directError === NO_ROOM;
+        if (directError && relay?.readyAt && Date.now() - relay.readyAt > (sure ? HOST_ANSWER_MS : SLOW_ANSWER_MS)) fail(sure ? NO_ROOM : NO_ANSWER);
       }, 500);
       tryDirect();
     });

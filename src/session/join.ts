@@ -1,7 +1,7 @@
 import type { Settings } from '../engine/types';
 import { matchKey } from '../net/match';
 import type { HostMsg } from '../net/protocol';
-import { GuestRoom, normalizeCode } from '../net/room';
+import { CODE_LENGTH, GuestRoom, MATCH_CODE_LENGTH, normalizeCode } from '../net/room';
 import { GuestSession2 } from './session2';
 import { GuestSession4, isP4 } from './session4';
 import { cleanSettings } from '../engine/validate';
@@ -13,8 +13,11 @@ export type Joined = { mode: '2p'; session: GuestSession2 } | { mode: '4p'; sess
  * With `matched`, the room was arranged by matchmaking and must use those rules.
  */
 export async function joinByCode(rawCode: string, name: string, matched?: Settings): Promise<Joined> {
-  const code = normalizeCode(rawCode);
-  const room = await GuestRoom.join(code);
+  const length = matched ? MATCH_CODE_LENGTH : CODE_LENGTH;
+  const code = normalizeCode(rawCode, length);
+  // A matched room always has a long code: a short one did not come from this game.
+  if (matched && code.length !== length) throw new Error('That room could not be found.');
+  const room = await GuestRoom.join(code, length);
   return new Promise<Joined>((resolve, reject) => {
     const timer = setTimeout(() => {
       room.close();

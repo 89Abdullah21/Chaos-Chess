@@ -1,11 +1,13 @@
 import { limiter } from './chat';
 import { Store } from './store';
-import { VoiceLink, browserVoice, micProblem, type LinkMsg, type VoiceDeps } from './voiceLink';
+import type { RelayVoice } from '../voice/relayAudio';
+import { VoiceLink, browserVoice, micProblem, type LinkMsg, type Path, type VoiceDeps } from './voiceLink';
 
 /**
- * A voice call between the two players. Sound goes straight from browser to
- * browser, both ways at once; the game connection only carries the set-up
- * messages below.
+ * A voice call between the two players, both ways at once. Sound goes straight
+ * from browser to browser where their networks allow it and through the relay
+ * where they do not; the game connection only carries the set-up messages
+ * below.
  *
  * Each player is simply in the call or not. One joins and the other's screen
  * rings; when both are in, the host's browser makes the connection.
@@ -22,17 +24,23 @@ export interface VoiceSnap {
   micOn: boolean;
   /** When the call was connected. */
   since: number | null;
+  /** How the sound is travelling; null while a connected call has lost its route. */
+  path: Path | null;
   /** Why there is no call, when that needs saying. */
   note: string | null;
 }
 
 const RING_MS = 40_000;
-const OFF: VoiceSnap = { status: 'off', micOn: true, since: null, note: null };
+const OFF: VoiceSnap = { status: 'off', micOn: true, since: null, path: null, note: null };
 
 export class VoiceCall extends Store<VoiceSnap> {
   private me: 'out' | 'opening' | 'in' = 'out';
   private them = false;
   private stream: MediaStream | null = null;
+  private relay: RelayVoice | null = null;
+  /** Lets go of the relay connection that is kept ready between calls. */
+  private cool: (() => void) | null = null;
+  private closed = false;
   private link: VoiceLink | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** Goes up whenever a call ends, so late answers from the browser are ignored. */
@@ -47,11 +55,12 @@ export class VoiceCall extends Store<VoiceSnap> {
     private deps: VoiceDeps = browserVoice,
   ) {
     super(OFF);
+    this.standby();
   }
 
   /** Call the opponent, or answer their call. */
   async join() {
-    if (this.me !== 'out') return;
+    if (this.me !== 'out' || this.closed) return;
     const round = ++this.round;
     this.me = 'opening';
     this.show({ note: null });
@@ -69,6 +78,9 @@ export class VoiceCall extends Store<VoiceSnap> {
       return;
     }
     this.stream = stream;
+    // It takes over the connection that was kept ready.
+    this.relay = this.deps.relay?.(this.host ? 0 : 1, 2, stream) ?? null;
+    this.standby();
     this.me = 'in';
     this.send({ k: 'join' });
     if (this.them) this.connect();
@@ -92,7 +104,16 @@ export class VoiceCall extends Store<VoiceSnap> {
     this.stream = null;
     this.link?.close();
     this.link = null;
+    this.relay?.close();
+    this.relay = null;
+    this.standby();
     this.set({ ...OFF, note });
+  }
+
+  /** The game is over for this player: end any call and let go of the relay. */
+  close() {
+    this.closed = true;
+    this.drop();
   }
 
   setMic(on: boolean) {
@@ -122,14 +143,17 @@ export class VoiceCall extends Store<VoiceSnap> {
         break;
       }
       case 'bye':
-        if (this.me !== 'out') return;
+        // They have dropped out, so whatever they sent before this belongs to a call that is over.
         this.them = false;
-        this.show();
+        if (this.link) {
+          this.link.close();
+          this.link = null;
+          if (this.me === 'in') this.after(RING_MS, 'No answer.');
+        }
+        this.show({ path: null, since: null });
         break;
-      case 'sdp':
-      case 'ice':
+      default:
         this.link?.receive(m);
-        break;
     }
   }
 
@@ -138,9 +162,22 @@ export class VoiceCall extends Store<VoiceSnap> {
       this.me === 'opening' ? 'opening'
       : this.me === 'out' ? (this.them ? 'incoming' : 'off')
       : !this.them ? 'calling'
-      : this.snap.since ? 'live'
+      : (patch.since ?? this.snap.since) ? 'live'
       : 'connecting';
-    this.set({ status, ...patch });
+    this.set({ ...patch, status });
+  }
+
+  /**
+   * Between calls, keep a connection to the relay ready. A new connection can
+   * take the relay many seconds to start passing sound; one opened when the game
+   * began has long settled by the time anyone calls.
+   */
+  private standby() {
+    if (!this.closed && !this.relay) this.cool ??= this.deps.prepare?.(this.host ? 0 : 1, 2) ?? null;
+    else {
+      this.cool?.();
+      this.cool = null;
+    }
   }
 
   private after(ms: number, note: string) {
@@ -150,10 +187,18 @@ export class VoiceCall extends Store<VoiceSnap> {
 
   private connect() {
     clearTimeout(this.timer);
-    this.link = new VoiceLink(this.host, this.stream!, this.send, this.deps, {
-      live: () => this.show({ status: 'live', since: Date.now() }),
-      fail: (wasLive) =>
-        this.leave(wasLive ? 'The call was cut off.' : 'The call couldn’t connect. One of your networks may be blocking it.'),
-    });
+    this.link = new VoiceLink(
+      this.host,
+      this.stream!,
+      this.send,
+      this.deps,
+      {
+        path: (path) => this.show({ path, since: this.snap.since ?? (path ? Date.now() : null) }),
+        fail: (wasLive) =>
+          this.leave(wasLive ? 'The call was cut off.' : 'The call couldn’t connect. Check your internet connection and try again.'),
+      },
+      this.relay,
+      this.host ? 1 : 0,
+    );
   }
 }

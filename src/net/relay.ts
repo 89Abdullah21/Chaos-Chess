@@ -6,8 +6,11 @@
  *
  * Every frame goes to all connected brokers and duplicates are dropped by
  * sequence number, so one broker failing does not interrupt a game.
+ *
+ * The default is a free public test server, with no promise that it stays up.
+ * A game with many players should bring its own: set VITE_RELAY_URLS.
  */
-const DEFAULT_BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const DEFAULT_BROKERS = ['wss://broker.emqx.io:8084/mqtt'];
 const env = import.meta.env;
 const BROKERS: string[] = env.VITE_RELAY_URLS
   ? String(env.VITE_RELAY_URLS).split(',').map((s) => s.trim()).filter(Boolean)
@@ -19,6 +22,8 @@ const HEARTBEAT_MS = 15000;
 /** Background tabs may only run timers once a minute, so be patient. */
 const GONE_MS = 90000;
 const MAX_PACKET = 1 << 20;
+/** Sound is only worth sending while a broker keeps up: past this backlog, drop it. */
+const CONGESTED_BYTES = 32000;
 /** How far ahead of the next expected message a link will buffer. */
 const WINDOW = 256;
 /** A room never needs more connections than this, even counting people who are turned away. */
@@ -100,8 +105,8 @@ class Broker {
 
   constructor(
     private url: string,
-    private topic: string,
-    private onPayload: (data: Uint8Array) => void,
+    private topics: string[],
+    private onPayload: (data: Uint8Array, topic: string) => void,
     private onReady: () => void,
   ) {
     this.connect();
@@ -146,9 +151,9 @@ class Broker {
     const type = head >> 4;
     if (type === 2) {
       if (body[1] !== 0) return this.lost();
-      ws.send(mqttPacket(0x82, new Uint8Array([0, 1]), mqttString(this.topic), new Uint8Array([0])));
+      ws.send(mqttPacket(0x82, new Uint8Array([0, 1]), ...this.topics.flatMap((t) => [mqttString(t), new Uint8Array([0])])));
     } else if (type === 9) {
-      if (body[2] === 0x80) return this.lost();
+      if (body.subarray(2).includes(0x80)) return this.lost();
       clearTimeout(this.retry);
       this.ready = true;
       this.failures = 0;
@@ -160,7 +165,7 @@ class Broker {
       this.onReady();
     } else if (type === 3) {
       const topicLen = (body[0] << 8) | body[1];
-      this.onPayload(body.slice(2 + topicLen + ((head & 6) ? 2 : 0)));
+      this.onPayload(body.slice(2 + topicLen + ((head & 6) ? 2 : 0)), dec.decode(body.subarray(2, 2 + topicLen)));
     }
   }
 
@@ -174,8 +179,11 @@ class Broker {
     if (!this.closed) this.retry = setTimeout(() => this.connect(), Math.min(15000, 500 * 2 ** this.failures++));
   }
 
-  publish(topic: string, data: Uint8Array) {
-    if (this.ready && this.ws?.readyState === WebSocket.OPEN) this.ws.send(mqttPacket(0x30, mqttString(topic), data));
+  /** `droppable`: skip it rather than queue it behind a backlog. */
+  publish(topic: string, data: Uint8Array, droppable = false) {
+    if (!this.ready || this.ws?.readyState !== WebSocket.OPEN) return;
+    if (droppable && this.ws.bufferedAmount > CONGESTED_BYTES) return;
+    this.ws.send(mqttPacket(0x30, mqttString(topic), data));
   }
 
   close() {
@@ -192,11 +200,30 @@ export const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(1
 
 export interface RoomKeys {
   key: CryptoKey;
-  /** Public topic name; does not reveal the code. */
+  /**
+   * Public topic name. The code cannot be read off it, but both come from the
+   * code alone, so someone who tries every code can find the one that gives this
+   * name. A six-letter code has about a thousand million possibilities: enough
+   * against the curious, not against someone set on it with fast hardware.
+   * Matchmaking rooms use a code far too long for that (room.ts).
+   */
   topic: string;
 }
 
-export async function deriveKeys(code: string): Promise<RoomKeys> {
+const derived = new Map<string, Promise<RoomKeys>>();
+
+/** Worked out once per code: it is slow on purpose, and a room and its voice call both need it. */
+export function deriveKeys(code: string): Promise<RoomKeys> {
+  let keys = derived.get(code);
+  if (!keys) {
+    if (derived.size >= 8) derived.clear();
+    derived.set(code, (keys = stretch(code)));
+    keys.catch(() => derived.delete(code));
+  }
+  return keys;
+}
+
+async function stretch(code: string): Promise<RoomKeys> {
   const base = await crypto.subtle.importKey('raw', enc.encode(code), 'PBKDF2', false, ['deriveBits']);
   const bits = new Uint8Array(
     await crypto.subtle.deriveBits(
@@ -330,7 +357,7 @@ export class Channel<F extends { f: string } = Frame> {
           /* not from this room */
         });
     };
-    this.brokers = BROKERS.map((url) => new Broker(url, `${keys.topic}/${inbox}`, receive, onReady));
+    this.brokers = BROKERS.map((url) => new Broker(url, [`${keys.topic}/${inbox}`], receive, onReady));
   }
 
   get ready() {
@@ -352,6 +379,27 @@ export class Channel<F extends { f: string } = Frame> {
     this.closed = true;
     // Let queued goodbyes leave first.
     void this.outQueue.then(() => this.brokers.forEach((b) => b.close()));
+  }
+}
+
+/**
+ * Loose packets on a few topics, over every broker: no receipts, no resending,
+ * no order. For sound, where late is worse than lost. Not encrypted here.
+ */
+export class Datagrams {
+  private brokers: Broker[];
+
+  /** `onReady`: a broker has (re)connected, so packets can get through. */
+  constructor(listen: string[], onData: (topic: string, data: Uint8Array) => void, onReady: () => void) {
+    this.brokers = BROKERS.map((url) => new Broker(url, listen, (d, t) => onData(t, d), onReady));
+  }
+
+  send(topic: string, data: Uint8Array) {
+    for (const b of this.brokers) b.publish(topic, data, true);
+  }
+
+  close() {
+    this.brokers.forEach((b) => b.close());
   }
 }
 

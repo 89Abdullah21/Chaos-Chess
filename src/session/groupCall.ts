@@ -1,12 +1,14 @@
 import { ORDER, type P4 } from '../engine4/engine4';
 import { limiter } from './chat';
 import { Store } from './store';
-import { VoiceLink, browserVoice, micProblem, type LinkMsg, type VoiceDeps } from './voiceLink';
+import type { RelayVoice } from '../voice/relayAudio';
+import { VoiceLink, browserVoice, micProblem, type LinkMsg, type Path, type VoiceDeps } from './voiceLink';
 
 /**
- * Voice for a 4-player room. Players drop in and out; everyone who is in has a
- * direct connection to everyone else who is. The host keeps the list of who is
- * in and passes set-up messages along, but the voices never go through it.
+ * Voice for a 4-player room. Players drop in and out; everyone who is in is
+ * connected to everyone else who is: directly where their networks allow it,
+ * through the relay where they do not. The host keeps the list of who is in and
+ * passes set-up messages along, but the voices never go through it.
  *
  * Every visit gets a fresh number, so messages left over from an earlier visit
  * can be told apart and ignored.
@@ -84,6 +86,8 @@ export interface GroupSnap {
   members: P4[];
   /** How the connection to each of the others is doing. */
   peers: Partial<Record<P4, 'connecting' | 'live' | 'failed'>>;
+  /** How the sound is travelling to and from each of the others who is connected. */
+  paths: Partial<Record<P4, Path>>;
   note: string | null;
 }
 
@@ -91,6 +95,10 @@ const JOIN_MS = 10_000;
 
 export class GroupCall extends Store<GroupSnap> {
   private stream: MediaStream | null = null;
+  private relay: RelayVoice | null = null;
+  /** Lets go of the relay connection that is kept ready while this player is not in the call. */
+  private cool: (() => void) | null = null;
+  private closed = false;
   private links = new Map<P4, { mine: number; theirs: number; link: VoiceLink }>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private round = 0;
@@ -100,11 +108,12 @@ export class GroupCall extends Store<GroupSnap> {
     private send: (m: ToHub) => void,
     private deps: VoiceDeps = browserVoice,
   ) {
-    super({ status: 'off', micOn: true, members: [], peers: {}, note: null });
+    super({ status: 'off', micOn: true, members: [], peers: {}, paths: {}, note: null });
+    this.standby();
   }
 
   async join() {
-    if (this.snap.status !== 'off') return;
+    if (this.snap.status !== 'off' || this.closed) return;
     const round = ++this.round;
     this.set({ status: 'opening', note: null });
     let stream: MediaStream;
@@ -119,6 +128,9 @@ export class GroupCall extends Store<GroupSnap> {
       return;
     }
     this.stream = stream;
+    // It takes over the connection that was kept ready.
+    this.relay = this.deps.relay?.(ORDER.indexOf(this.me), ORDER.length, stream) ?? null;
+    this.standby();
     this.timer = setTimeout(() => this.leave('Couldn’t join voice. Please try again.'), JOIN_MS);
     this.set({ status: 'joining' });
     this.send({ k: 'join' });
@@ -134,6 +146,12 @@ export class GroupCall extends Store<GroupSnap> {
   /** The room is gone: end everything on this side. */
   drop() {
     this.hangUp(null, []);
+  }
+
+  /** The game is over for this player: end the call and let go of the relay. */
+  close() {
+    this.closed = true;
+    this.drop();
   }
 
   setMic(on: boolean) {
@@ -162,13 +180,32 @@ export class GroupCall extends Store<GroupSnap> {
     clearTimeout(this.timer);
     for (const { link } of this.links.values()) link.close();
     this.links.clear();
+    this.relay?.close();
+    this.relay = null;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
-    this.set({ status: 'off', micOn: true, members, peers: {}, note });
+    this.standby();
+    this.set({ status: 'off', micOn: true, members, peers: {}, paths: {}, note });
   }
 
-  private peer(c: P4, state: 'connecting' | 'live' | 'failed') {
-    this.set({ peers: { ...this.snap.peers, [c]: state } });
+  /**
+   * While not in the call, keep a connection to the relay ready. A new connection
+   * can take the relay many seconds to start passing sound; one opened when the
+   * game began has long settled by the time anyone joins the call.
+   */
+  private standby() {
+    if (!this.closed && !this.relay) this.cool ??= this.deps.prepare?.(ORDER.indexOf(this.me), ORDER.length) ?? null;
+    else {
+      this.cool?.();
+      this.cool = null;
+    }
+  }
+
+  private peer(c: P4, state: 'connecting' | 'live' | 'failed', path: Path | null = null) {
+    const paths = { ...this.snap.paths };
+    if (path) paths[c] = path;
+    else delete paths[c];
+    this.set({ peers: { ...this.snap.peers, [c]: state }, paths });
   }
 
   /** Match the connections to the list of who is in. */
@@ -182,15 +219,20 @@ export class GroupCall extends Store<GroupSnap> {
     }
     clearTimeout(this.timer);
     const peers = { ...this.snap.peers };
+    const paths = { ...this.snap.paths };
     for (const [c, l] of this.links) {
       if (l.mine === mine && list.some((x) => x.c === c && x.id === l.theirs)) continue;
       l.link.close();
       this.links.delete(c);
       delete peers[c];
+      delete paths[c];
     }
     const fresh = list.filter((x) => x.c !== this.me && !this.links.has(x.c));
-    for (const { c } of fresh) peers[c] = 'connecting';
-    this.set({ status: 'in', members, peers });
+    for (const { c } of fresh) {
+      peers[c] = 'connecting';
+      delete paths[c];
+    }
+    this.set({ status: 'in', members, peers, paths });
     for (const { c, id } of fresh) {
       const link = new VoiceLink(
         // Whoever sits earlier in the turn order makes the offer.
@@ -198,7 +240,9 @@ export class GroupCall extends Store<GroupSnap> {
         this.stream,
         (s) => this.send({ k: 'signal', to: c, a: mine, b: id, s }),
         this.deps,
-        { live: () => this.peer(c, 'live'), fail: () => this.peer(c, 'failed') },
+        { path: (p) => this.peer(c, p ? 'live' : 'connecting', p), fail: () => this.peer(c, 'failed') },
+        this.relay,
+        ORDER.indexOf(c),
       );
       this.links.set(c, { mine, theirs: id, link });
     }

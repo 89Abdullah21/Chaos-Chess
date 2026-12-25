@@ -5,13 +5,43 @@ import { Channel, deriveKeys, randomId } from './relay';
  * Matchmaking without a server. Everyone looking for a game with the same rules
  * listens on the same lobby topic of the public relay brokers. Players announce
  * themselves, pair up, and then one of them opens a normal room for the other.
+ *
+ * Anyone can listen to the lobby, and a room's code is the key to everything
+ * said in that room. So the two players swap public keys as they pair up, and
+ * the code travels locked with a secret only the two of them can work out.
+ *
+ * That keeps listeners out. It does not stop someone who takes part: a player
+ * who answers in another's name fast enough can put their own key in between
+ * and learn the code too, as nothing here proves who a key belongs to.
  */
 export type MatchFrame =
   /** To everyone: I am looking for a game. */
   | { k: 'seek'; f: string }
-  /** The player with the lower id offers and, once accepted, hosts the room. */
-  | { k: 'offer' | 'accept' | 'cancel'; f: string; to: string }
+  /** The player with the lower id offers and, once accepted, hosts the room. `pub`: the sender's public key. */
+  | { k: 'offer' | 'accept'; f: string; to: string; pub?: string }
+  | { k: 'cancel'; f: string; to: string }
+  /** `code`: the room code, locked for the receiver. */
   | { k: 'room'; f: string; to: string; code: string };
+
+/** Locks and unlocks a room code for one opponent, given their public key. Null: it would not open. */
+export interface CodeLock {
+  /** This player's public key. */
+  pub: string;
+  seal(code: string, theirPub: string): string | Promise<string>;
+  open(box: string, theirPub: string): string | null | Promise<string | null>;
+}
+
+/** No locking: for tests of the pairing rules alone. */
+const PLAIN: CodeLock = { pub: '', seal: (code) => code, open: (box) => box };
+
+const MAX_PUB = 200;
+const MAX_BOX = 400;
+
+/** Carry on with a value that may or may not be ready yet. */
+function when<T>(v: T | Promise<T>, then: (v: T) => void, fail: () => void = () => {}) {
+  if (v instanceof Promise) v.then(then, fail);
+  else then(v);
+}
 
 const SEEK_MS = 2000;
 /** Someone who has not announced themselves for this long has stopped looking. */
@@ -26,7 +56,7 @@ const MAX_SEEN = 500;
 /** Two players can meet when these are equal. Options of switched-off rules don't matter. */
 export function matchKey(s: Settings): string {
   return JSON.stringify([
-    '2p-v1',
+    '2p-v2',
     !!s.randomStart,
     s.shrink ? s.shrinkEvery : 0,
     !!s.secretQueen,
@@ -38,9 +68,12 @@ export function matchKey(s: Settings): string {
 
 type State =
   | { s: 'seeking' }
-  | { s: 'offering' | 'accepted'; peer: string; until: number }
-  /** Setting up the actual game; the owner calls resume() if that fails. */
-  | { s: 'hosting' | 'joining'; peer: string; code?: string };
+  | { s: 'offering'; peer: string; until: number }
+  /** `pub`: the opponent's public key. `opening`: a room code from them is being unlocked. */
+  | { s: 'accepted'; peer: string; until: number; pub: string; opening?: boolean }
+  /** Setting up the actual game; the owner calls resume() if that fails. `box`: the locked room code, once made. */
+  | { s: 'hosting'; peer: string; pub: string; box?: string }
+  | { s: 'joining'; peer: string };
 
 export interface PairingEvents {
   /** Open a room for the opponent, then pass its code to sendRoom(). */
@@ -61,6 +94,7 @@ export class Pairing {
     readonly self: string,
     private out: (f: MatchFrame) => void,
     private events: PairingEvents,
+    private lock: CodeLock = PLAIN,
   ) {}
 
   private seek(now: number) {
@@ -69,7 +103,7 @@ export class Pairing {
   }
 
   private tell(k: 'offer' | 'accept' | 'cancel', to: string) {
-    this.out({ k, f: this.self, to });
+    this.out(k === 'cancel' ? { k, f: this.self, to } : { k, f: this.self, to, pub: this.lock.pub });
   }
 
   /** Offer a game to someone who is looking and whose id says we are the host. */
@@ -90,7 +124,7 @@ export class Pairing {
       this.tell('cancel', st.peer);
       this.resume(now);
     } else if (st.s === 'offering') this.tell('offer', st.peer);
-    else if (st.s === 'hosting' && st.code) this.sendRoom(st.code);
+    else if (st.s === 'hosting' && st.box) this.out({ k: 'room', f: this.self, to: st.peer, code: st.box });
     if (this.state.s !== 'seeking') return;
     for (const [id, at] of this.seen) if (now - at >= STALE_MS) this.seen.delete(id);
     if (now - this.lastSeek >= SEEK_MS) this.seek(now);
@@ -101,6 +135,7 @@ export class Pairing {
     if (f.f === this.self || ('to' in f && f.to !== this.self)) return;
     const st = this.state;
     const isPeer = 'peer' in st && st.peer === f.f;
+    const pub = (f.k === 'offer' || f.k === 'accept') && typeof f.pub === 'string' && f.pub.length <= MAX_PUB ? f.pub : '';
     switch (f.k) {
       case 'seek':
         // The lobby is public: don't let a flood of made-up players fill memory.
@@ -112,21 +147,31 @@ export class Pairing {
         break;
       case 'offer':
         if (st.s === 'seeking' && (this.avoid.get(f.f) ?? 0) <= now) {
-          this.state = { s: 'accepted', peer: f.f, until: now + ROOM_MS };
+          this.state = { s: 'accepted', peer: f.f, until: now + ROOM_MS, pub };
           this.tell('accept', f.f);
-        } else if (isPeer && st.s === 'accepted') this.tell('accept', f.f);
-        else if (!isPeer) this.tell('cancel', f.f);
+        } else if (isPeer && st.s === 'accepted') {
+          // The key that came first is the one that counts: answering a second one would give two different secrets.
+          if (pub === st.pub) this.tell('accept', f.f);
+        } else if (!isPeer) this.tell('cancel', f.f);
         break;
       case 'accept':
         if (isPeer && st.s === 'offering') {
-          this.state = { s: 'hosting', peer: f.f };
+          this.state = { s: 'hosting', peer: f.f, pub };
           this.events.onHost();
         } else if (!isPeer) this.tell('cancel', f.f);
         break;
       case 'room':
-        if (isPeer && st.s === 'accepted') {
-          this.state = { s: 'joining', peer: f.f };
-          this.events.onJoin(String(f.code));
+        if (isPeer && st.s === 'accepted' && !st.opening && typeof f.code === 'string' && f.code.length <= MAX_BOX) {
+          st.opening = true;
+          const done = (code: string | null) => {
+            if (this.state !== st) return;
+            st.opening = false;
+            // One that will not open was not locked by the opponent: wait for the real one.
+            if (code === null) return;
+            this.state = { s: 'joining', peer: f.f };
+            this.events.onJoin(code);
+          };
+          when(this.lock.open(f.code, st.pub), done, () => done(null));
         }
         break;
       case 'cancel':
@@ -138,9 +183,13 @@ export class Pairing {
   }
 
   sendRoom(code: string) {
-    if (this.state.s !== 'hosting') return;
-    this.state.code = code;
-    this.out({ k: 'room', f: this.self, to: this.state.peer, code });
+    const st = this.state;
+    if (st.s !== 'hosting') return;
+    when(this.lock.seal(code, st.pub), (box) => {
+      if (this.state !== st) return;
+      st.box = box;
+      this.out({ k: 'room', f: this.self, to: st.peer, code: box });
+    });
   }
 
   /** Back to looking, leaving the last opponent alone for a while. */
@@ -158,6 +207,40 @@ export class Pairing {
   }
 }
 
+const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
+const INFO = new TextEncoder().encode('chaos-chess-match-1');
+const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
+const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+/** A fresh pair of keys for one search, and the lock they make with any one opponent's public key. */
+export async function codeLock(): Promise<CodeLock> {
+  const pair = (await crypto.subtle.generateKey(ECDH, false, ['deriveBits'])) as CryptoKeyPair;
+  const pub = b64(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)));
+  const shared = async (theirPub: string, use: 'encrypt' | 'decrypt') => {
+    const theirs = await crypto.subtle.importKey('raw', unb64(theirPub), ECDH, false, []);
+    const bits = await crypto.subtle.deriveBits({ name: 'ECDH', public: theirs }, pair.privateKey, 256);
+    const base = await crypto.subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: INFO }, base, { name: 'AES-GCM', length: 256 }, false, [use]);
+  };
+  return {
+    pub,
+    seal: async (code, theirPub) => {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const box = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await shared(theirPub, 'encrypt'), new TextEncoder().encode(code));
+      return `${b64(iv)}.${b64(new Uint8Array(box))}`;
+    },
+    open: async (box, theirPub) => {
+      try {
+        const [iv, locked] = box.split('.');
+        const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv) }, await shared(theirPub, 'decrypt'), unb64(locked));
+        return new TextDecoder().decode(plain);
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
 const LOBBY = 'lobby';
 
 /** Pairing over the public relay. */
@@ -173,7 +256,7 @@ export class Lobby {
   }
 
   static async open(key: string, events: PairingEvents): Promise<Lobby> {
-    const keys = await deriveKeys(`match:${key}`);
+    const [keys, lock] = await Promise.all([deriveKeys(`match:${key}`), codeLock()]);
     let lobby: Lobby | null = null;
     const channel = new Channel<MatchFrame & { id: string }>(
       keys,
@@ -181,7 +264,7 @@ export class Lobby {
       (f) => lobby?.receive(f),
       () => lobby?.pairing.tick(),
     );
-    lobby = new Lobby(channel, (out) => new Pairing(randomId(), out, events));
+    lobby = new Lobby(channel, (out) => new Pairing(randomId(), out, events, lock));
     return lobby;
   }
 

@@ -9,6 +9,7 @@ import type { GuestRoom, HostRoom } from '../net/room';
 import { addChat, cleanChat, limiter, type ChatMsg } from './chat';
 import { GameStore } from './timeline';
 import { VoiceCall, type VoiceMsg } from './voice';
+import { roomVoice } from './voiceLink';
 
 export interface Snap2 {
   kind: 'local' | 'ai' | 'online';
@@ -166,6 +167,7 @@ abstract class OnlineSession2 extends GameStore<GameState, Snap2> {
     this.snap.role === 'host',
     (v) => this.transmit({ t: 'voice', v }),
     () => this.snap.chatMuted,
+    roomVoice(this.snap.code!),
   );
 
   protected abstract transmit(m: { t: 'chat'; text: string } | { t: 'voice'; v: VoiceMsg }): void;
@@ -360,6 +362,7 @@ export class HostSession2 extends OnlineSession2 implements Session2 {
 
   leave() {
     this.voice.leave();
+    this.voice.close();
     this.room.close();
   }
 }
@@ -373,7 +376,7 @@ export class GuestSession2 extends OnlineSession2 implements Session2 {
     super({ ...base(settings), kind: 'online', me: 'b', phase: 'setup', code, role: 'guest', oppName: hostName, matched });
     room.onMessage = (raw) => this.onHost(raw as HostMsg);
     room.onClose = () => {
-      this.voice.drop();
+      this.voice.close();
       const { state } = this.snap;
       const won = matched && state && !state.result;
       this.set({
@@ -469,6 +472,7 @@ export class GuestSession2 extends OnlineSession2 implements Session2 {
 
   leave() {
     this.voice.leave();
+    this.voice.close();
     this.room.close();
   }
 }

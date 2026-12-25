@@ -2,7 +2,7 @@ import { dealSettings } from '../engine/engine';
 import type { Settings } from '../engine/types';
 import { Lobby, matchKey } from '../net/match';
 import { relaySupported } from '../net/relay';
-import { HostRoom } from '../net/room';
+import { HostRoom, MATCH_CODE_LENGTH } from '../net/room';
 import { joinByCode } from './join';
 import { HostSession2, type Session2 } from './session2';
 
@@ -73,7 +73,7 @@ export function findOpponent(
   const host = async () => {
     const mine = begin();
     try {
-      const room = await HostRoom.open();
+      const room = await HostRoom.open(MATCH_CODE_LENGTH);
       if (mine !== attempt) return room.close();
       const session = new HostSession2(room, dealSettings(settings), name, true);
       const late = setTimeout(failed, ENTER_MS);
