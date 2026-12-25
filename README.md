@@ -47,7 +47,7 @@ Switch each rule on or off before a two-player game.
 | Rule | What happens |
 | --- | --- |
 | 🧱 **Collapsing Board** | The outer ring falls away every 6, 8, 10 or 12 moves (8×8 → 6×6 → 4×4). It glows red for the last 2 moves. Pieces on it are lost, and a king on it loses the game. |
-| 👸 **Secret Queen** | Secretly crown one of your pieces (not the king or queen). It can make a queen move at any time, but the first one reveals it. |
+| 👸 **Secret Queen** | Secretly crown one of your pieces (not the king or queen). It can make a queen move at any time, but the first one reveals it. The board marks only its normal moves; to move it like a queen, just tap the square. |
 | 🕵️ **Sleeper Agent** | Secretly pick an enemy pawn. From move 10, spend a turn to wake it and it switches to your side. |
 | 🔍 **Spy Hunt** | Once per game, spend a turn to accuse one of your own pawns. If you're right, the agent is neutralized, and your opponent only finds out when waking it fails. |
 | 💣 **Hidden Mines** | Hide 2 mines on the empty middle rows of your opponent's half. An enemy piece that stops on one is destroyed. Kings disarm them instead. |

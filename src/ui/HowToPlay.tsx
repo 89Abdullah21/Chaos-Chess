@@ -14,7 +14,7 @@ export const RULES = [
     icon: CrownIcon,
     title: 'Secret Queen',
     short: 'One of your pieces secretly moves like a queen.',
-    long: 'Before the game you secretly crown one piece (not your king or queen). It can always make its normal moves — or, whenever you like, a queen move. The first queen move reveals it for good. Your opponent can\'t see its hidden reach, so their king may walk into it… and a captured king ends the game.',
+    long: 'Before the game you secretly crown one piece (not your king or queen). It can always make its normal moves — or, whenever you like, a queen move: select it, then tap the square you want. The board only marks its normal moves, so nobody watching can tell. The first queen move reveals it for good. Your opponent can\'t see its hidden reach, so their king may walk into it… and a captured king ends the game.',
   },
   {
     key: 'sleeperAgent',
@@ -79,8 +79,8 @@ export function HowToPlay({ onClose }: { onClose: () => void }) {
       </p>
       <div className="callout">
         <strong>Pass &amp; play tip.</strong> Secrets are never shown on the board. On your turn, press{' '}
-        <em>Show my secrets</em> to see your crown, agent and mines — and to unlock your secret queen's
-        moves. They hide again automatically when your turn ends.
+        <em>Show my secrets</em> to see your crown, agent and mines. They hide again automatically when your turn ends. Your secret queen can
+        make queen moves whether they are shown or not.
       </div>
       <div className="modal-actions">
         <button className="btn primary" onClick={onClose}>

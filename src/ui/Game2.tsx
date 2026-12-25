@@ -199,15 +199,17 @@ export function Game2({
   /* ---------------- derived board decorations ---------------- */
 
   const moves = useMemo(
-    () => (selected !== null && canPlay ? legalMoves(state, selected, showSecrets) : []),
-    [state, selected, showSecrets, canPlay],
+    () => (selected !== null && canPlay ? legalMoves(state, selected) : []),
+    [state, selected, canPlay],
   );
 
   const targets = useMemo(() => {
     const m = new Map<number, TargetKind>();
     for (const mv of moves) {
-      const cap = !!state.board[mv.to] || mv.flag === 'ep';
-      m.set(mv.to, mv.secret ? (cap ? 'secret-capture' : 'secret') : cap ? 'capture' : 'move');
+      // A secret queen's queen moves can be played but are never marked, so the
+      // board does not give the piece away to anyone looking at the screen.
+      if (mv.secret) continue;
+      m.set(mv.to, state.board[mv.to] || mv.flag === 'ep' ? 'capture' : 'move');
     }
     return m;
   }, [moves, state.board]);

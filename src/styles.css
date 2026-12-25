@@ -419,25 +419,17 @@ p {
   pointer-events: none;
   z-index: 4;
 }
-.target-move,
-.target-secret {
+.target-move {
   width: 30%;
   height: 30%;
   border-radius: 50%;
   background: var(--hl-dot);
 }
-.target-capture,
-.target-secret-capture {
+.target-capture {
   width: 100%;
   height: 100%;
   border-radius: 50%;
   box-shadow: inset 0 0 0 0.8cqw var(--hl-dot);
-}
-.target-secret {
-  background: rgba(110, 88, 255, 0.85);
-}
-.target-secret-capture {
-  box-shadow: inset 0 0 0 0.8cqw rgba(110, 88, 255, 0.85);
 }
 .sq:has(.target) {
   cursor: pointer;
@@ -445,10 +437,6 @@ p {
 .sq:has(.target-move):hover::after,
 .sq:has(.target-capture):hover::after {
   background: var(--hl-hover);
-}
-.sq:has(.target-secret):hover::after,
-.sq:has(.target-secret-capture):hover::after {
-  background: rgba(110, 88, 255, 0.25);
 }
 
 .layer {

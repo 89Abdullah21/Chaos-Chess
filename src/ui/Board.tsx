@@ -4,7 +4,7 @@ import type { Color, Piece } from '../engine/types';
 import { AgentIcon, CheckIcon, CrownIcon, MineIcon, XIcon } from './icons';
 import { PieceGlyph, pieceLabel } from './PieceGlyph';
 
-export type TargetKind = 'move' | 'capture' | 'secret' | 'secret-capture';
+export type TargetKind = 'move' | 'capture';
 export type Badge = 'crown' | 'crown-b' | 'agent' | 'agent-b' | 'cleared' | 'caught';
 
 export interface BoardEffect {
